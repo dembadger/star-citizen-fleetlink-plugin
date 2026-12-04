@@ -15,7 +15,7 @@ public interface IFleetLinkPlugin : IDisposable
 
 public sealed record ServiceIdentity(string Address, string Name, string ApiHost, string PairingInstructions);
 public sealed record PairingIdentity(string UserName, ServiceIdentity Service);
-public enum ShareStatus { WaitingForTelemetry, Connecting, Sharing, AnotherSource, Retrying, Disabled, Revoked }
+public enum ShareStatus { WaitingForTelemetry, Connecting, Sharing, AnotherSource, Retrying, Disabled, Revoked, FleetEnded }
 
 public interface IFleetDiscoveryPlugin
 {
@@ -27,9 +27,17 @@ public interface IFleetMembershipPlugin
     Task<string> ChangeFleetMembershipAsync(string fleetId, bool leave, CancellationToken cancellationToken);
 }
 
+public interface IFleetTelemetryPlugin
+{
+    Task ShareFleetAsync(string fleetId, IAsyncEnumerable<ReadOnlyMemory<byte>> frames, IProgress<ShareStatus> progress,
+        Func<string> stopReason, CancellationToken cancellationToken);
+}
+
 public sealed record DiscoverableFleet(string Id, string Name)
 {
     public string? Membership { get; init; }
+    public bool FleetTelemetryAvailable { get; init; }
+    public bool CanShareFleet => FleetTelemetryAvailable && Membership == "joined";
 
     public string? MembershipLabel => Membership switch
     {
@@ -42,7 +50,7 @@ public sealed record DiscoverableFleet(string Id, string Name)
 
     public string? MembershipAction => Membership switch
     {
-        "none" => "Request to join",
+        "none" => FleetTelemetryAvailable ? "Request to join & share" : "Request to join",
         "pending" => "Cancel request",
         "joined" => "Leave fleet",
         "rejected" => "Clear rejection",

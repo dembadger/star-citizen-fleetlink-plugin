@@ -34,6 +34,8 @@ public partial class FleetLinkWindow : Window
     private bool stopped;
     private bool staged;
     private string stopReason = "paused";
+    private string? autoShareFleetId;
+    private string? activeFleetId;
 
     public event Action? UpdateAvailable;
     public event Action? SharingStatusChanged;
@@ -225,12 +227,22 @@ public partial class FleetLinkWindow : Window
             return;
         }
 
+        autoShareFleetId = null;
+        await StartSharingAsync(null);
+    }
+
+    private async Task StartSharingAsync(DiscoverableFleet? fleet)
+    {
+        if (sharing is not null || stopped || pairing is null || Enabled.IsChecked != true) return;
+        if (fleet is not null && plugin is not IFleetTelemetryPlugin) return;
+        activeFleetId = fleet?.Id;
+        var audience = fleet is null ? "the org" : fleet.Name;
         var cancellation = new CancellationTokenSource();
         sharing = cancellation;
         Status.Text = "";
         stopReason = "paused";
         Share.Content = "Pause sharing";
-        SetSharingStatus("Waiting for local telemetry…");
+        SetSharingStatus($"Share with {audience}: waiting for local telemetry…");
         ShareStatus? lastState = null;
         var progress = new Progress<ShareStatus>(state =>
         {
@@ -250,7 +262,8 @@ public partial class FleetLinkWindow : Window
             {
                 ShareStatus.WaitingForTelemetry => "Waiting for local telemetry…",
                 ShareStatus.Connecting => "Connecting to FleetLink…",
-                ShareStatus.Sharing => "Sending telemetry to FleetLink",
+                ShareStatus.Sharing => $"Sharing telemetry with {audience}",
+                ShareStatus.FleetEnded => "Fleet sharing ended.",
                 ShareStatus.AnotherSource => "Another app is sharing for this member. Waiting to retry…",
                 ShareStatus.Disabled => "The server has disabled frame sharing.",
                 _ => "FleetLink connection interrupted. Retrying…"
@@ -258,7 +271,9 @@ public partial class FleetLinkWindow : Window
             SetSharingStatus(details);
         });
 
-        shareTask = Task.Run(() => plugin.ShareAsync(source(cancellation.Token), progress, () => stopReason, cancellation.Token));
+        shareTask = Task.Run(() => fleet is null
+            ? plugin.ShareAsync(source(cancellation.Token), progress, () => stopReason, cancellation.Token)
+            : ((IFleetTelemetryPlugin)plugin).ShareFleetAsync(fleet.Id, source(cancellation.Token), progress, () => stopReason, cancellation.Token));
         Exception? failure = null;
         try { await shareTask; }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -271,10 +286,12 @@ public partial class FleetLinkWindow : Window
         {
             shareTask = null;
             sharing = null;
+            activeFleetId = null;
             cancellation.Dispose();
-            Share.Content = "Start sharing";
+            Share.Content = "Start org sharing";
             if (failure is not null) SetSharingStatus(Status.Text);
             else if (lastState == ShareStatus.Disabled) SetSharingStatus("The server has disabled frame sharing.");
+            else if (lastState == ShareStatus.FleetEnded) SetSharingStatus("Fleet sharing ended.");
             else Display();
         }
     }
@@ -315,7 +332,12 @@ public partial class FleetLinkWindow : Window
             pairing is null || Enabled.IsChecked != true) return;
         try
         {
-            var state = await membership.ChangeFleetMembershipAsync(fleet.Id, fleet.Membership != "none", lifetime.Token);
+            var requesting = fleet.Membership == "none";
+            var state = await membership.ChangeFleetMembershipAsync(fleet.Id, !requesting, lifetime.Token);
+            if (requesting && fleet.FleetTelemetryAvailable && state is "pending" or "joined")
+                autoShareFleetId = fleet.Id;
+            else if (autoShareFleetId == fleet.Id)
+                autoShareFleetId = null;
             var updated = AvailableFleets.Select(entry => entry.Id == fleet.Id ? entry with { Membership = state } : entry).ToArray();
             ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
             StartFleetWatch();
@@ -326,6 +348,21 @@ public partial class FleetLinkWindow : Window
             FleetListChanged?.Invoke();
         }
     });
+
+    private async void ShareWithFleet(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: DiscoverableFleet { CanShareFleet: true } fleet }) return;
+        autoShareFleetId = null;
+        await SwitchToFleetAsync(fleet.Id);
+    }
+
+    private async Task SwitchToFleetAsync(string fleetId)
+    {
+        if (activeFleetId == fleetId) return;
+        await PauseAsync("switching telemetry audience");
+        var fleet = AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId && entry.CanShareFleet);
+        if (fleet is not null) await StartSharingAsync(fleet);
+    }
 
     private async void ToggleFleetAlerts(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
@@ -410,6 +447,20 @@ public partial class FleetLinkWindow : Window
             _ => "Could not reach fleet discovery."
         };
         FleetListChanged?.Invoke();
+
+        if (activeFleetId is { } active && !AvailableFleets.Any(fleet => fleet.Id == active && fleet.CanShareFleet))
+            _ = PauseAsync("fleet access ended");
+        if (autoShareFleetId is not { } pending) return;
+        var target = AvailableFleets.FirstOrDefault(fleet => fleet.Id == pending);
+        if (target?.CanShareFleet == true)
+        {
+            autoShareFleetId = null;
+            _ = SwitchToFleetAsync(pending);
+        }
+        else if (update.State == FleetDiscoveryState.Available && target?.Membership != "pending")
+        {
+            autoShareFleetId = null;
+        }
     }
 
     private async void InstallUpdate(object sender, RoutedEventArgs e) => await RunAsync(async () =>

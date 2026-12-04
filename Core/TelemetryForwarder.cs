@@ -6,18 +6,18 @@ using FleetLink.Core.Wire;
 
 namespace FleetLink.Core;
 
-public enum ForwardingState { WaitingForTelemetry, Connecting, Sharing, AnotherSource, Retrying, Disabled, Revoked }
+public enum ForwardingState { WaitingForTelemetry, Connecting, Sharing, AnotherSource, Retrying, Disabled, Revoked, FleetEnded }
 
 public sealed class TelemetryForwarder(PairingClient client)
 {
     public async Task RunAsync(PairedMember member, IAsyncEnumerable<TelemetryStreamResponse> input,
-        IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token)
+        IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, string? fleetId = null)
     {
         using var capture = CancellationTokenSource.CreateLinkedTokenSource(token);
         var frames = new LatestFrames();
         var reader = ReadAsync(input, frames, capture.Token);
         int delayMs = 1000;
-        var settings = member.Service.Telemetry;
+        var settings = fleetId is null ? member.Service.Telemetry : null;
         try
         {
             while (!token.IsCancellationRequested)
@@ -30,6 +30,17 @@ public sealed class TelemetryForwarder(PairingClient client)
                         if (!PairingClient.SameOrigin(member.Service.Api, fresh.Api))
                             throw new InvalidDataException("The service API host changed. Unpair and pair again.");
                         settings = fresh.Telemetry ?? throw new InvalidDataException("This service does not advertise telemetry.");
+                        if (fleetId is not null)
+                        {
+                            if (fresh.FleetDiscovery?.TelemetryBase is not { } endpoint)
+                            {
+                                status.Report(ForwardingState.FleetEnded);
+                                return;
+                            }
+                            if (fleetId.Length is 0 or > 128 || !fleetId.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-'))
+                                throw new InvalidDataException("Invalid fleet identifier.");
+                            settings = settings with { Url = new Uri(endpoint, fleetId + "/agent") };
+                        }
                     }
                     if (!settings.SendFrames)
                     {
@@ -49,8 +60,8 @@ public sealed class TelemetryForwarder(PairingClient client)
                     }
 
                     status.Report(ForwardingState.Connecting);
-                    var result = await ShareAsync(member.Token, settings, frames, status, stopReason, token).ConfigureAwait(false);
-                    if (result == ForwardingState.Revoked)
+                    var result = await ShareAsync(member.Token, settings, frames, status, stopReason, token, fleetId is not null).ConfigureAwait(false);
+                    if (result is ForwardingState.Revoked or ForwardingState.FleetEnded)
                     {
                         status.Report(result.Value);
                         return;
@@ -92,7 +103,7 @@ public sealed class TelemetryForwarder(PairingClient client)
     }
 
     private static async Task<ForwardingState?> ShareAsync(string credential, TelemetrySettings settings,
-        LatestFrames frames, IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token)
+        LatestFrames frames, IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, bool fleetOnly)
     {
         using var socket = new ClientWebSocket();
         socket.Options.CollectHttpResponseDetails = true;
@@ -107,6 +118,10 @@ public sealed class TelemetryForwarder(PairingClient client)
             catch (WebSocketException) when (socket.HttpStatusCode == HttpStatusCode.Unauthorized)
             {
                 return ForwardingState.Revoked;
+            }
+            catch (WebSocketException) when (fleetOnly && socket.HttpStatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+            {
+                return ForwardingState.FleetEnded;
             }
             catch (WebSocketException) when (socket.HttpStatusCode == HttpStatusCode.Conflict)
             {
@@ -221,7 +236,12 @@ public sealed class TelemetryForwarder(PairingClient client)
     private static string Wrap(string json) => """{"type":"frame","frame":""" + json + "}";
 
     private static ForwardingState Disconnected(ClientWebSocket socket) =>
-        (int?)socket.CloseStatus == 4001 ? ForwardingState.Revoked : ForwardingState.Retrying;
+        (int?)socket.CloseStatus switch
+        {
+            4001 => ForwardingState.Revoked,
+            4003 => ForwardingState.FleetEnded,
+            _ => ForwardingState.Retrying,
+        };
 
     private static async Task<ForwardingState> MonitorAsync(ClientWebSocket socket, CancellationToken token)
     {

@@ -7,7 +7,7 @@ using FleetLink.Contracts;
 
 namespace FleetLink.Core;
 
-internal sealed record FleetDiscoverySettings(Uri Url, int PollIntervalMs, bool Membership);
+internal sealed record FleetDiscoverySettings(Uri Url, int PollIntervalMs, bool Membership, Uri? TelemetryBase);
 
 public sealed partial class PairingClient
 {
@@ -23,8 +23,18 @@ public sealed partial class PairingClient
             !discovery.TryGetProperty("pollIntervalMs", out var interval) || interval.ValueKind != JsonValueKind.Number ||
             !interval.TryGetInt32(out var ms) || ms <= 0)
             return null;
+        Uri? telemetryBase = null;
+        if (discovery.TryGetProperty("telemetryBaseUrl", out var endpoint) && endpoint.ValueKind == JsonValueKind.String &&
+            Uri.TryCreate(endpoint.GetString(), UriKind.Absolute, out var candidate) &&
+            candidate.Scheme == (api.Scheme == "https" ? "wss" : "ws") &&
+            candidate.UserInfo.Length == 0 && candidate.Query.Length == 0 && candidate.Fragment.Length == 0 &&
+            candidate.AbsolutePath.EndsWith('/') &&
+            SameOrigin(api, new UriBuilder(candidate) { Scheme = api.Scheme, Port = candidate.Port }.Uri))
+        {
+            telemetryBase = candidate;
+        }
         return new FleetDiscoverySettings(url, Math.Clamp(ms, 5000, 300000),
-            discovery.TryGetProperty("membership", out var membership) && membership.ValueKind == JsonValueKind.True);
+            discovery.TryGetProperty("membership", out var membership) && membership.ValueKind == JsonValueKind.True, telemetryBase);
     }
 
     public async IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(PairedMember member,
@@ -78,6 +88,7 @@ public sealed partial class PairingClient
         var fleets = document.GetProperty("fleets").EnumerateArray()
             .Select(entry => new DiscoverableFleet(Required(entry, "id"), Required(entry, "name"))
             {
+                FleetTelemetryAvailable = settings.TelemetryBase is not null,
                 Membership = settings.Membership && entry.TryGetProperty("membership", out var state) &&
                     state.ValueKind == JsonValueKind.String ? state.GetString() : null,
             }).ToArray();
