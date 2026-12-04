@@ -10,6 +10,40 @@ FleetLink and Discord are optional integrations in MobiGlass. A solo player shou
 
 Validate both setups as features are added: a solo install with FleetLink disabled, and a second org with its own branding, service URL, Discord configuration, and fleet permissions.
 
+## Working practices
+
+Use this checklist across KFSC, the FleetLink plugin, both Windows apps, and
+the simulator.
+
+- **Record each test build.** In the PR or existing test notes, record the
+  KFSC commit and environment, pinned FleetLink plugin commit, Windows build
+  IDs and artifact links, and the simulator scenario or version used. Include
+  a short summary of changes and any checks still pending. Use the app's
+  displayed build ID when reporting a Windows issue.
+- **Make local setup repeatable.** Keep a single documented startup command
+  or script for the local stack. Have it create the local data directory,
+  start the API with explicit development settings, apply migrations, and
+  check API health and the expected FleetLink manifest capabilities. Use the
+  local stack for routine work. Reserve a separate hosted test deployment for
+  checks that need real Discord accounts or hosted behavior.
+- **Check contracts across repos.** When changing a telemetry field, RPC, or
+  manifest capability, verify the simulator, plugin, and applicable clients
+  against the same representative fixture or descriptor. Check wire
+  compatibility where protobuf copies differ. Keep the plugin revision
+  pinned and make compatibility changes explicit.
+- **Turn real failures into targeted checks.** Add the smallest automated
+  regression that catches the failure. For example, check plugin loading
+  after garbage collection, or exercise isolated telemetry with two fleets
+  and an org viewer.
+- **Keep manual checks short.** Use the simulator and real Windows hardware
+  for behavior CI cannot see, such as tray alerts, MFD controls, and the
+  commander's workflow. Write the expected result and report what actually
+  happened, including the build ID.
+- **Define access before changing a data flow.** Record who can send or view
+  it, what stops it, and what is retained. Check the permitted and denied
+  cases locally before a release. Keep solo MFD operation in the acceptance
+  checks when changes touch optional FleetLink or Discord features.
+
 ## What is working today
 
 Step 3 was tested against the live KFSC board with simulator data. Both Windows apps pair and forward from the same shared plugin, using separate device credentials. The companion keeps forwarding with Settings closed and exposes its controls on the main window. The standalone can run in the system tray. The loopback tests cover contention and retry when another agent owns the telemetry connection. A live plugin-update release is a separate acceptance test.
