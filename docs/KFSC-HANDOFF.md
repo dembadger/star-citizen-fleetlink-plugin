@@ -31,6 +31,10 @@ Keep KFSC as the source of truth for the schedule and RSVPs. Apply the same flee
 
 **Acceptance test:** Schedule an op in KFSC and confirm an eligible member can find it and RSVP from Discord. Reschedule it from Discord as a commander and verify the new time appears in both places. Confirm an ineligible member cannot see or change the op.
 
+### Longer-term MobiGlass comms exploration
+
+After Discord fleet scheduling and RSVPs are working, explore optional Discord comms features on the MFD. Start by considering which fleet-related channel or voice status would be useful at a glance and which shortcuts would help during an op. Agree on the scope with the org before committing to specific controls.
+
 ## First KFSC contribution
 
 Start with a small Step 4 PR for an **opt-in member connection and a read-only fleet list**, advertised as an optional capability. Keep the current agent socket and v2 telemetry contract available. Fleet discovery and orders need to work while a member is in menus, has paused sharing or has the game closed. Give the new connection its own session lifecycle so it cannot displace the active forwarding source. Put the new controls in an additional panel on the existing passive Live view. Keep the telemetry board available, and make the first panel show fleet availability and authorized create and end controls. Add membership and orders in the later steps.
