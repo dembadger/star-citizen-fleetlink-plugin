@@ -20,6 +20,12 @@ Use .NET 10. Close the game and simulator before running `dotnet run --project C
 
 The shared Windows workflow tests the code and packages `FleetLink-plugin-abi1.zip`. When releasing, keep the core version and release tag aligned, and provide release notes that describe the changes. A stable tag such as `v0.2.1` publishes the update ZIP after Windows checks pass. The apps look for a newer compatible asset on startup and every four hours. The user chooses **Install plugin update**, and a restart activates it. The loader checks the release digest before staging and falls back to the bundled plugin if an installed version cannot load.
 
+## Forwarding privacy
+
+The shared encoder always strips force feedback, turret data and the player’s aUEC balance. It also applies the server’s frame exclusions from the FleetLink manifest. This matches the current [KFSC Windows agent frame codec](https://github.com/ShinglyGS/kfsc/blob/main/apps/agent-windows/src/Agent.Core/FrameCodec.cs). The loopback forwarding check verifies the balance exclusion and an additional server-requested exclusion.
+
+The current plugin sends telemetry frames. Optional Game.log forwarding will follow the versioned [KFSC privacy filter](https://github.com/ShinglyGS/kfsc/blob/main/apps/agent-windows/src/Agent.Core/LogFilter.cs) and its test vectors. The shared local log reader will supply typed events, and the plugin will send only their permitted canonical form.
+
 ## KFSC roadmap
 
 The [KFSC handoff](docs/KFSC-HANDOFF.md) covers Steps 4–9, with ownership and a test gate for each step. Step 4 starts with a fleet list panel on KFSC’s existing Live view and an opt-in member connection. The existing telemetry feed remains available alongside it.
