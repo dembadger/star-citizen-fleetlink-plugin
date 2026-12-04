@@ -123,6 +123,12 @@ try
     using var loaded = runtime.Open(Path.Combine(root, "pair.dat"));
     Check(runtime.UsingBundledFallback && runtime.ActiveVersion == new Version(0, 3, 0), "Bundled plugin fallback failed");
     Check(loaded.LoadPairing() is null, "A new installation should be unpaired");
+    GC.Collect();
+    GC.WaitForPendingFinalizers();
+    var pluginAssembly = loaded.GetType().Assembly;
+    var context = System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(pluginAssembly)!;
+    Check(ReferenceEquals(context.LoadFromAssemblyName(pluginAssembly.GetName()), pluginAssembly),
+        "The open plugin should still resolve assemblies after garbage collection");
 }
 finally { Directory.Delete(root, true); }
 
