@@ -47,6 +47,18 @@ approval queue, and let the commander confirm or change the assignment. Keep
 requested and confirmed positions distinct so simultaneous requests cannot
 overfill a role. Leaving the fleet releases the confirmed position.
 
+### Ship and crew groups
+
+Let commanders organize roles under named groups such as a particular ship.
+A group can combine fixed seats and roles with a configurable shared capacity.
+For example, a Perseus group can have one pilot position, two gunner slots, and
+a general crew group with room for several members. Support multiple ships of
+the same model as distinct groups.
+
+Show openings by ship and role when a member requests to join. The member can
+request a specific seat or a place in a shared crew group. The commander sees
+that preference and confirms an assignment against the relevant capacity.
+
 ## Future feature: Discord fleet operations
 
 Discord is the org's primary comms channel. Start by letting members see upcoming KFSC fleets from Discord, with the start time, RSVP state, and a link to the KFSC op. Let members RSVP from Discord. In a follow-up, let authorized commanders create, reschedule, and cancel ops there. Announce changes in the appropriate Discord channel.
