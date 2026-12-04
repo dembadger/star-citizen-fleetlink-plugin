@@ -23,6 +23,14 @@ Structured headings and destinations can follow the Step 6 text-order playtest. 
 
 Both Windows apps will use one shared input library for file discovery, tailing, rotation and parsing. Each host owns its file path and read settings. The input library emits typed local events that the MFD can use on its own. The FleetLink plugin consumes those events and applies the KFSC allowlist, canonical format and catch-up rules before sending anything. The existing KFSC format and privacy test vectors remain the acceptance contract.
 
+## Future feature: Discord fleet operations
+
+Discord is the org's primary comms channel. Start by letting members see upcoming KFSC fleets from Discord, with the start time, RSVP state, and a link to the KFSC op. Let members RSVP from Discord. In a follow-up, let authorized commanders create, reschedule, and cancel ops there. Announce changes in the appropriate Discord channel.
+
+Keep KFSC as the source of truth for the schedule and RSVPs. Apply the same fleet visibility and commander permissions in both places, including for guild-restricted ops.
+
+**Acceptance test:** Schedule an op in KFSC and confirm an eligible member can find it and RSVP from Discord. Reschedule it from Discord as a commander and verify the new time appears in both places. Confirm an ineligible member cannot see or change the op.
+
 ## First KFSC contribution
 
 Start with a small Step 4 PR for an **opt-in member connection and a read-only fleet list**, advertised as an optional capability. Keep the current agent socket and v2 telemetry contract available. Fleet discovery and orders need to work while a member is in menus, has paused sharing or has the game closed. Give the new connection its own session lifecycle so it cannot displace the active forwarding source. Put the new controls in an additional panel on the existing passive Live view. Keep the telemetry board available, and make the first panel show fleet availability and authorized create and end controls. Add membership and orders in the later steps.
