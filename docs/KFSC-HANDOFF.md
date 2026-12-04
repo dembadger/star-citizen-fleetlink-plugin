@@ -38,6 +38,15 @@ Both Windows apps will use one shared input library for file discovery, tailing,
 - Enforce the audience on the server. Only admitted members of that fleet can receive its telemetry. Leaving, removal, loss of access, or the fleet ending stops the fleet stream. Keep the member's org-wide choice independent. Fleet-only telemetry must never fall back to the org board.
 - Test with two live fleets and three viewers: a member of the sharing fleet, a member of the other fleet, and a viewer on the org Live board. Only the first should receive fleet-only telemetry, and access should end immediately on removal or fleet closure.
 
+## Future feature: fleet roles and join requests
+
+Let a commander publish the roles their fleet needs and set how many positions
+are available for each. When requesting to join, a member can request an open
+role or join without a preference. Show that preference in the commander's
+approval queue, and let the commander confirm or change the assignment. Keep
+requested and confirmed positions distinct so simultaneous requests cannot
+overfill a role. Leaving the fleet releases the confirmed position.
+
 ## Future feature: Discord fleet operations
 
 Discord is the org's primary comms channel. Start by letting members see upcoming KFSC fleets from Discord, with the start time, RSVP state, and a link to the KFSC op. Let members RSVP from Discord. In a follow-up, let authorized commanders create, reschedule, and cancel ops there. Announce changes in the appropriate Discord channel.
