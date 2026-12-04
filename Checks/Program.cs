@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using FleetLink.Core;
+using FleetLink.PluginHost;
 
 static void Check(bool ok, string detail)
 {
@@ -77,6 +78,18 @@ if (OperatingSystem.IsWindows())
 }
 
 await ForwardingCheck.RunAsync();
+
+var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+try
+{
+    File.WriteAllText(Path.Combine(root, "selected-version"), "0.2.1");
+    using var runtime = new PluginRuntime(root, AppContext.BaseDirectory, new Version(0, 2, 0));
+    using var loaded = runtime.Open(Path.Combine(root, "pair.dat"));
+    Check(runtime.UsingBundledFallback && runtime.ActiveVersion == new Version(0, 2, 0), "Bundled plugin fallback failed");
+    Check(loaded.LoadPairing() is null, "A new installation should be unpaired");
+}
+finally { Directory.Delete(root, true); }
 
 foreach (var (code, message) in new[] { ("AAA222", "Too many attempts"), ("BBB333", "expired") })
 {

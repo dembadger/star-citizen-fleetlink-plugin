@@ -1,0 +1,17 @@
+<Project>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Desktop/FleetLink.Desktop.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Core/Core.csproj" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile" />
+  </ItemGroup>
+  <Target Name="BundleFleetLinkPlugin" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <_FleetLinkFiles Include="$(MSBuildThisFileDirectory)Core/bin/$(Configuration)/net10.0-windows/*.dll;$(MSBuildThisFileDirectory)Core/bin/$(Configuration)/net10.0-windows/FleetLink.Core.deps.json"
+ />
+      <_FleetLinkFiles Include="$(MSBuildThisFileDirectory)Core/Telemetry/LICENSE-MPL-2.0.txt;$(MSBuildThisFileDirectory)LICENSE"
+ />
+      <Content Include="@(_FleetLinkFiles)" Link="FleetLink/%(_FleetLinkFiles.Filename)%(_FleetLinkFiles.Extension)"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+</Project>
