@@ -31,6 +31,13 @@ Structured headings and destinations can follow the Step 6 text-order playtest. 
 
 Both Windows apps will use one shared input library for file discovery, tailing, rotation and parsing. Each host owns its file path and read settings. The input library emits typed local events that the MFD can use on its own. The FleetLink plugin consumes those events and applies the KFSC allowlist, canonical format and catch-up rules before sending anything. The existing KFSC format and privacy test vectors remain the acceptance contract.
 
+## Telemetry audiences
+
+- **Org-wide sharing** is the existing opt-in for showing telemetry on the org's Live board.
+- **Fleet-only sharing** starts by default when the member is admitted to a live fleet. State that behavior beside the join action, show the active fleet as the sharing audience, and provide a pause control.
+- Enforce the audience on the server. Only admitted members of that fleet can receive its telemetry. Leaving, removal, loss of access, or the fleet ending stops the fleet stream. Keep the member's org-wide choice independent. Fleet-only telemetry must never fall back to the org board.
+- Test with two live fleets and three viewers: a member of the sharing fleet, a member of the other fleet, and a viewer on the org Live board. Only the first should receive fleet-only telemetry, and access should end immediately on removal or fleet closure.
+
 ## Future feature: Discord fleet operations
 
 Discord is the org's primary comms channel. Start by letting members see upcoming KFSC fleets from Discord, with the start time, RSVP state, and a link to the KFSC op. Let members RSVP from Discord. In a follow-up, let authorized commanders create, reschedule, and cancel ops there. Announce changes in the appropriate Discord channel.
