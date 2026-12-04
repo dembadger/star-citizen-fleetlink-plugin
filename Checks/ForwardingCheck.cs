@@ -1,0 +1,209 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using FleetLink.Core;
+using FleetLink.Core.Wire;
+using Google.Protobuf;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+internal static class ForwardingCheck
+{
+    public static async Task RunAsync()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var outgoing = Channel.CreateUnbounded<TelemetryStreamResponse>();
+        var received = Channel.CreateUnbounded<JsonElement>();
+        var states = Channel.CreateUnbounded<ForwardingState>();
+        var closeAsRevoked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.Listen(IPAddress.Loopback, 2942, listen => listen.Protocols = HttpProtocols.Http2);
+            options.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http1);
+        });
+        await using var app = builder.Build();
+        app.UseWebSockets();
+        app.MapPost("/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream", async context =>
+        {
+            context.Response.ContentType = "application/grpc";
+            context.Response.DeclareTrailer("grpc-status");
+            await foreach (var frame in outgoing.Reader.ReadAllAsync(context.RequestAborted))
+            {
+                byte[] protobuf = frame.ToByteArray();
+                byte[] message = new byte[5 + protobuf.Length];
+                BinaryPrimitives.WriteInt32BigEndian(message.AsSpan(1), protobuf.Length);
+                protobuf.CopyTo(message, 5);
+                await context.Response.Body.WriteAsync(message, context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+            }
+            context.Response.AppendTrailer("grpc-status", "0");
+        });
+
+        int attempts = 0;
+        app.MapGet("/stream", async context =>
+        {
+            if (context.Request.Headers.Authorization != "Bearer test-token" || context.Request.Headers.ContainsKey("Origin"))
+            {
+                context.Response.StatusCode = 403;
+                return;
+            }
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                context.Response.StatusCode = 409;
+                return;
+            }
+
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            await socket.SendAsync(Encoding.UTF8.GetBytes("""{"type":"welcome","protocol":2}"""),
+                WebSocketMessageType.Text, true, context.RequestAborted);
+            byte[] buffer = new byte[16384];
+            while (!context.RequestAborted.IsCancellationRequested)
+            {
+                var reading = socket.ReceiveAsync(buffer.AsMemory(), context.RequestAborted).AsTask();
+                if (await Task.WhenAny(reading, closeAsRevoked.Task) == closeAsRevoked.Task)
+                {
+                    await socket.CloseOutputAsync((WebSocketCloseStatus)4001, "revoked", context.RequestAborted);
+                    return;
+                }
+                var result = await reading;
+                if (result.MessageType == WebSocketMessageType.Close) return;
+                Ensure(result.EndOfMessage, "Unexpected fragmented client frame");
+                using var document = JsonDocument.Parse(buffer.AsMemory(0, result.Count));
+                await received.Writer.WriteAsync(document.RootElement.Clone(), context.RequestAborted);
+                if (document.RootElement.GetProperty("type").GetString() == "bye")
+                {
+                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", context.RequestAborted);
+                    return;
+                }
+            }
+        });
+
+        app.MapGet("/.well-known/fleetlink.json", (HttpContext context) =>
+        {
+            string host = context.Request.Host.ToString();
+            return Results.Json(new
+            {
+                fleetlink = 1,
+                service = new { name = "Fixture", api = "http://" + host },
+                pairing = new { url = $"http://{host}/pair", unpairUrl = $"http://{host}/unpair",
+                    instructions = "Use a fixture code", code = new { length = 6, alphabet = "ABC234" } },
+                telemetry = new
+                {
+                    url = $"ws://{host}/stream", protocol = 2, auth = "bearer", compression = Array.Empty<string>(),
+                    streams = new { frames = new { send = true, strip = new[] { "actor.state.seat_name" } } },
+                    timing = new { sendIntervalMs = 80, sameIntervalMs = 160, spawnGraceMs = 1600, reconnectMaxMs = 60 },
+                    limits = new { maxMessageBytes = 65536, maxMessagesPerSecond = 40 }
+                }
+            });
+        });
+
+        await app.StartAsync(deadline.Token);
+        try
+        {
+            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
+                .Single(value => !value.EndsWith(":2942"));
+            using var client = new PairingClient();
+            var service = await client.DiscoverAsync(address, deadline.Token);
+            var member = new PairedMember(service, "Tester", "test-token");
+            var forwarder = new TelemetryForwarder(client);
+            using var share = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            var run = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(share.Token), new StatusQueue(states), () => "paused", share.Token);
+
+            async Task WaitForState(ForwardingState expected)
+            {
+                while (await states.Reader.ReadAsync(deadline.Token) != expected) { }
+            }
+            async Task<JsonElement> Message(string type)
+            {
+                var item = await received.Reader.ReadAsync(deadline.Token);
+                Ensure(item.GetProperty("type").GetString() == type, $"Expected {type}, received {item}");
+                return item;
+            }
+
+            await WaitForState(ForwardingState.WaitingForTelemetry);
+            Ensure(Volatile.Read(ref attempts) == 0, "Connected before a local frame");
+            var frame = new TelemetryStreamResponse
+            {
+                Actor = new ActorFrame
+                {
+                    Vitals = new ActorVitals { Health = new Gauge { Current = 90, Max = 100 } },
+                    State = new ActorState { UecBalance = 12345, SeatName = "discard me" }
+                },
+                Vehicle = new VehicleFrame { State = new VehicleState { Type = VehicleType.Spaceship } }
+            };
+            await outgoing.Writer.WriteAsync(frame, deadline.Token);
+            await WaitForState(ForwardingState.AnotherSource);
+            await Message("hello");
+            var first = (await Message("frame")).GetProperty("frame");
+            Ensure(first.GetProperty("actor").GetProperty("vitals").GetProperty("health").GetProperty("current").GetInt32() == 90,
+                "Health did not arrive");
+            Ensure(!first.GetProperty("actor").TryGetProperty("state", out var actorState) || !actorState.EnumerateObject().Any(),
+                "Filtered telemetry left the client");
+            Ensure(first.GetProperty("vehicle").GetProperty("state").GetProperty("type").GetString() == "VEHICLE_TYPE_SPACESHIP",
+                "Vehicle enum did not use its proto name");
+
+            await outgoing.Writer.WriteAsync(frame, deadline.Token);
+            await Message("same");
+            var injured = frame.Clone();
+            injured.Actor.Vitals.Health.Current = 55;
+            injured.Events = new EventsFrame { Events = { new GameEvent { Type = GameEvent.Types.GameEventType.ActorDowned } } };
+            await outgoing.Writer.WriteAsync(injured, deadline.Token);
+            var update = (await Message("frame")).GetProperty("frame");
+            Ensure(update.GetProperty("actor").GetProperty("vitals").GetProperty("health").GetProperty("current").GetInt32() == 55 &&
+                update.GetProperty("events").GetProperty("events").GetArrayLength() == 1, "Health update or one-shot event missing");
+
+            share.Cancel();
+            Ensure((await Message("bye")).GetProperty("reason").GetString() == "paused", "Pause did not send bye");
+            await run.WaitAsync(deadline.Token);
+
+            using var resumed = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            var resume = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(resumed.Token), new StatusQueue(states), () => "quit", resumed.Token);
+            await WaitForState(ForwardingState.WaitingForTelemetry);
+            await outgoing.Writer.WriteAsync(frame, deadline.Token);
+            await Message("hello");
+            await Message("frame");
+            while (true)
+            {
+                var message = await received.Reader.ReadAsync(deadline.Token);
+                if (message.GetProperty("type").GetString() != "bye") continue;
+                Ensure(message.GetProperty("reason").GetString() == "not_spawned", "Idle session did not close");
+                break;
+            }
+            await WaitForState(ForwardingState.WaitingForTelemetry);
+            await outgoing.Writer.WriteAsync(frame, deadline.Token);
+            await Message("hello");
+            await Message("frame");
+            closeAsRevoked.TrySetResult();
+            await WaitForState(ForwardingState.Revoked);
+            await resume.WaitAsync(deadline.Token);
+            Console.WriteLine("Loopback gRPC and WebSocket checks passed (health, privacy filter, keepalive, contention, pause, idle reconnect and revocation).");
+        }
+        finally
+        {
+            outgoing.Writer.TryComplete();
+            await deadline.CancelAsync();
+            await app.StopAsync();
+        }
+    }
+
+    private static void Ensure(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private sealed class StatusQueue(Channel<ForwardingState> states) : IProgress<ForwardingState>
+    {
+        public void Report(ForwardingState value) => states.Writer.TryWrite(value);
+    }
+}

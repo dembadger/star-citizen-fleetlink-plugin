@@ -1,0 +1,289 @@
+using System.Net;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using FleetLink.Core.Wire;
+
+namespace FleetLink.Core;
+
+public enum ForwardingState { WaitingForTelemetry, Connecting, Sharing, AnotherSource, Retrying, Disabled, Revoked }
+
+public sealed class TelemetryForwarder(PairingClient client)
+{
+    public async Task RunAsync(PairedMember member, IAsyncEnumerable<TelemetryStreamResponse> input,
+        IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token)
+    {
+        using var capture = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var frames = new LatestFrames();
+        var reader = ReadAsync(input, frames, capture.Token);
+        int delayMs = 1000;
+        var settings = member.Service.Telemetry;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    if (settings is null)
+                    {
+                        var fresh = await client.DiscoverAsync(member.Service.Server.AbsoluteUri, token).ConfigureAwait(false);
+                        if (!PairingClient.SameOrigin(member.Service.Api, fresh.Api))
+                            throw new InvalidDataException("The service API host changed. Unpair and pair again.");
+                        settings = fresh.Telemetry ?? throw new InvalidDataException("This service does not advertise telemetry.");
+                    }
+                    if (!settings.SendFrames)
+                    {
+                        status.Report(ForwardingState.Disabled);
+                        return;
+                    }
+
+                    status.Report(ForwardingState.WaitingForTelemetry);
+                    while (!frames.IsFresh(settings.SpawnGraceMs))
+                    {
+                        if (reader.IsCompleted)
+                        {
+                            await reader.ConfigureAwait(false);
+                            return;
+                        }
+                        await Task.Delay(50, token).ConfigureAwait(false);
+                    }
+
+                    status.Report(ForwardingState.Connecting);
+                    var result = await ShareAsync(member.Token, settings, frames, status, stopReason, token).ConfigureAwait(false);
+                    if (result == ForwardingState.Revoked)
+                    {
+                        status.Report(result.Value);
+                        return;
+                    }
+                    if (result is null)
+                    {
+                        delayMs = 1000;
+                        continue;
+                    }
+                    status.Report(result.Value);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                catch (Exception error) when (error is HttpRequestException or WebSocketException or
+                    TaskCanceledException or InvalidDataException or JsonException or TimeoutException)
+                {
+                    status.Report(ForwardingState.Retrying);
+                }
+
+                int limit = settings?.ReconnectMaxMs ?? 30000;
+                await Task.Delay(Math.Min(delayMs, limit), token).ConfigureAwait(false);
+                delayMs = (int)Math.Min(delayMs * 2L, limit);
+                settings = null;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            await capture.CancelAsync().ConfigureAwait(false);
+            try { await reader.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (capture.IsCancellationRequested) { }
+            catch (Grpc.Core.RpcException error) when (capture.IsCancellationRequested && error.StatusCode == Grpc.Core.StatusCode.Cancelled) { }
+        }
+    }
+
+    private static async Task ReadAsync(IAsyncEnumerable<TelemetryStreamResponse> input, LatestFrames frames, CancellationToken token)
+    {
+        await foreach (var frame in input.WithCancellation(token).ConfigureAwait(false))
+            frames.Add(frame);
+    }
+
+    private static async Task<ForwardingState?> ShareAsync(string credential, TelemetrySettings settings,
+        LatestFrames frames, IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token)
+    {
+        using var socket = new ClientWebSocket();
+        socket.Options.CollectHttpResponseDetails = true;
+        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+        socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
+        socket.Options.SetRequestHeader("Authorization", "Bearer " + credential);
+        if (settings.Compress) socket.Options.DangerousDeflateOptions = new WebSocketDeflateOptions();
+        using (var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            connectTimeout.CancelAfter(TimeSpan.FromSeconds(12));
+            try { await socket.ConnectAsync(settings.Url, connectTimeout.Token).ConfigureAwait(false); }
+            catch (WebSocketException) when (socket.HttpStatusCode == HttpStatusCode.Unauthorized)
+            {
+                return ForwardingState.Revoked;
+            }
+            catch (WebSocketException) when (socket.HttpStatusCode == HttpStatusCode.Conflict)
+            {
+                return ForwardingState.AnotherSource;
+            }
+        }
+
+        var sent = new Queue<long>();
+        async Task<bool> Send(string message, CancellationToken sendToken)
+        {
+            var payload = Encoding.UTF8.GetBytes(message);
+            if (payload.Length > settings.MaxMessageBytes) return false;
+            await socket.SendAsync(payload.AsMemory(), WebSocketMessageType.Text, true, sendToken).ConfigureAwait(false);
+            sent.Enqueue(Environment.TickCount64);
+            return true;
+        }
+
+        var hello = JsonSerializer.Serialize(new { type = "hello", agent = "fleetlink-forwarder", version = "0.2.0", protocol = settings.Protocol });
+        if (!await Send(hello, token).ConfigureAwait(false))
+            throw new InvalidDataException("The service message limit is too small.");
+
+        using var listen = new CancellationTokenSource();
+        using (var welcomeTimeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            welcomeTimeout.CancelAfter(TimeSpan.FromSeconds(12));
+            var welcome = await ReadTypeAsync(socket, welcomeTimeout.Token).ConfigureAwait(false);
+            if (welcome != "welcome") return Disconnected(socket);
+        }
+
+        var receive = MonitorAsync(socket, listen.Token);
+        var encoder = new FrameEncoder(settings);
+        long lastFrameAt = 0;
+        long lastActivityAt = Environment.TickCount64;
+        string? previous = null;
+        string? bye = null;
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(15));
+            while (!token.IsCancellationRequested && !receive.IsCompleted)
+            {
+                if (!frames.IsFresh(settings.SpawnGraceMs))
+                {
+                    bye = "not_spawned";
+                    return null;
+                }
+
+                long now = Environment.TickCount64;
+                while (sent.TryPeek(out long sentAt) && now - sentAt >= 1000) sent.Dequeue();
+                if (sent.Count < settings.MaxMessagesPerSecond)
+                {
+                    var (snapshot, eventFrame) = frames.Get();
+                    if (eventFrame is not null)
+                    {
+                        var encoded = encoder.Encode(eventFrame);
+                        if (encoded.Event is not null && await Send(Wrap(encoded.Event), token).ConfigureAwait(false))
+                        {
+                            if (previous is null) status.Report(ForwardingState.Sharing);
+                            previous = encoded.Snapshot;
+                            lastFrameAt = lastActivityAt = Environment.TickCount64;
+                        }
+                    }
+                    else if (snapshot is not null && (previous is null || now - lastFrameAt >= settings.SendIntervalMs))
+                    {
+                        var encoded = encoder.Encode(snapshot).Snapshot;
+                        if (encoded != previous && await Send(Wrap(encoded), token).ConfigureAwait(false))
+                        {
+                            if (previous is null) status.Report(ForwardingState.Sharing);
+                            previous = encoded;
+                            lastFrameAt = lastActivityAt = Environment.TickCount64;
+                        }
+                        else if (encoded == previous && now - lastActivityAt >= settings.SameIntervalMs &&
+                            await Send("""{"type":"same"}""", token).ConfigureAwait(false))
+                        {
+                            lastActivityAt = Environment.TickCount64;
+                        }
+                    }
+                }
+
+                await timer.WaitForNextTickAsync(token).ConfigureAwait(false);
+            }
+            if (token.IsCancellationRequested) bye = stopReason();
+            else return await receive.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            bye = stopReason();
+        }
+        finally
+        {
+            if (bye is not null && socket.State == WebSocketState.Open)
+            {
+                using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                try
+                {
+                    while (sent.Count >= settings.MaxMessagesPerSecond && sent.TryPeek(out var last))
+                    {
+                        await Task.Delay((int)Math.Max(0, 1000 - (Environment.TickCount64 - last)), shutdown.Token).ConfigureAwait(false);
+                        sent.Dequeue();
+                    }
+                    await Send(JsonSerializer.Serialize(new { type = "bye", reason = bye }), shutdown.Token).ConfigureAwait(false);
+                    await Task.WhenAny(receive, Task.Delay(300, shutdown.Token)).ConfigureAwait(false);
+                }
+                catch (Exception error) when (error is WebSocketException or OperationCanceledException) { }
+            }
+            await listen.CancelAsync().ConfigureAwait(false);
+            try { await receive.ConfigureAwait(false); }
+            catch (Exception error) when (error is WebSocketException or OperationCanceledException or JsonException or InvalidDataException) { }
+        }
+        return null;
+    }
+
+    private static string Wrap(string json) => """{"type":"frame","frame":""" + json + "}";
+
+    private static ForwardingState Disconnected(ClientWebSocket socket) =>
+        (int?)socket.CloseStatus == 4001 ? ForwardingState.Revoked : ForwardingState.Retrying;
+
+    private static async Task<ForwardingState> MonitorAsync(ClientWebSocket socket, CancellationToken token)
+    {
+        while (true)
+        {
+            var type = await ReadTypeAsync(socket, token).ConfigureAwait(false);
+            if (type is null or "error") return Disconnected(socket);
+        }
+    }
+
+    private static async Task<string?> ReadTypeAsync(ClientWebSocket socket, CancellationToken token)
+    {
+        byte[] buffer = new byte[4096];
+        using var message = new MemoryStream();
+        while (true)
+        {
+            var result = await socket.ReceiveAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+            if (result.MessageType == WebSocketMessageType.Close) return null;
+            if (result.MessageType != WebSocketMessageType.Text || message.Length + result.Count > 65536)
+                throw new InvalidDataException("Invalid FleetLink response.");
+            message.Write(buffer, 0, result.Count);
+            if (!result.EndOfMessage) continue;
+            using var json = JsonDocument.Parse(message.GetBuffer().AsMemory(0, (int)message.Length));
+            return json.RootElement.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                ? type.GetString() : "";
+        }
+    }
+
+    private sealed class LatestFrames
+    {
+        private readonly object gate = new();
+        private readonly Queue<TelemetryStreamResponse> events = new();
+        private TelemetryStreamResponse? latest;
+        private long lastAt;
+
+        public void Add(TelemetryStreamResponse frame)
+        {
+            lock (gate)
+            {
+                if (frame.Events?.Events.Count > 0)
+                {
+                    if (events.Count == 64) events.Dequeue();
+                    events.Enqueue(frame);
+                }
+                latest = frame;
+                lastAt = Environment.TickCount64;
+            }
+        }
+
+        public bool IsFresh(int graceMs)
+        {
+            lock (gate)
+            {
+                bool fresh = latest is not null && Environment.TickCount64 - lastAt < graceMs;
+                if (!fresh) events.Clear();
+                return fresh;
+            }
+        }
+
+        public (TelemetryStreamResponse? Snapshot, TelemetryStreamResponse? Event) Get()
+        {
+            lock (gate) return (latest, events.TryDequeue(out var frame) ? frame : null);
+        }
+    }
+}

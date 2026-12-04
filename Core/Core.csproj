@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>FleetLink.Core</AssemblyName>
+    <PackageId>StarCitizen.FleetLink.Core</PackageId>
+    <Version>0.2.0</Version>
+    <Description>Shared FleetLink client for Star Citizen MobiGlass and the standalone forwarder.</Description>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/dembadger/star-citizen-fleetlink-plugin</RepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../LICENSE" Pack="true" PackagePath="\" />
+    <None Include="../README.md" Pack="true" PackagePath="\" />
+    <None Update="Telemetry/LICENSE-MPL-2.0.txt" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
+    <PackageReference Include="Grpc.Tools" Version="2.85.0" PrivateAssets="All" />
+    <Protobuf Include="Telemetry/star_citizen.proto" GrpcServices="Client" />
+  </ItemGroup>
+</Project>
