@@ -2,6 +2,14 @@
 
 Prepared for Shingly and the KFSC contributors. This is a proposed sequence. Each row should ship behind its own test gate so the existing Live board can keep receiving telemetry throughout the rollout.
 
+## Product boundaries
+
+KFSC is KarmaFleet's site and can retain its branding, guild policies, and deployment settings. FleetLink, the Windows forwarder, and MobiGlass should be reusable by other orgs. Keep service endpoints, org identity, branding, and Discord guild or channel settings configurable. An org using the full stack should be able to deploy it under its own name and URLs.
+
+FleetLink and Discord are optional integrations in MobiGlass. A solo player should be able to install the app, configure MFDs, and use local telemetry and layouts day to day without pairing, signing in, or connecting to a fleet service.
+
+Validate both setups as features are added: a solo install with FleetLink disabled, and a second org with its own branding, service URL, Discord configuration, and fleet permissions.
+
 ## What is working today
 
 Step 3 was tested against the live KFSC board with simulator data. Both Windows apps pair and forward from the same shared plugin, using separate device credentials. The companion keeps forwarding with Settings closed and exposes its controls on the main window. The standalone can run in the system tray. The loopback tests cover contention and retry when another agent owns the telemetry connection. A live plugin-update release is a separate acceptance test.
