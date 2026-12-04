@@ -4,7 +4,7 @@ using FleetLink.Core.Wire;
 
 namespace FleetLink.Core;
 
-public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin
+public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin
 {
     private readonly PairingStore store = new(credentialFile);
     private readonly PairingClient client = new();
@@ -66,6 +66,10 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, I
 
     public IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken) =>
         client.WatchFleetsAsync(member ?? throw new InvalidOperationException("Pair this device to discover fleets."), cancellationToken);
+
+    public Task<string> ChangeFleetMembershipAsync(string fleetId, bool leave, CancellationToken cancellationToken) =>
+        client.ChangeFleetMembershipAsync(member ?? throw new InvalidOperationException("Pair this device to join fleets."),
+            fleetId, leave, cancellationToken);
 
     public void Dispose() => client.Dispose();
 

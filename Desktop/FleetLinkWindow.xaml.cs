@@ -302,6 +302,16 @@ public partial class FleetLinkWindow : Window
         StartFleetWatch();
     });
 
+    private async void ChangeFleetMembership(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        if (sender is not FrameworkElement { DataContext: DiscoverableFleet fleet } ||
+            fleet.MembershipAction is null || plugin is not IFleetMembershipPlugin membership) return;
+        var state = await membership.ChangeFleetMembershipAsync(fleet.Id, fleet.Membership != "none", lifetime.Token);
+        var updated = AvailableFleets.Select(entry => entry.Id == fleet.Id ? entry with { Membership = state } : entry).ToArray();
+        ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
+        StartFleetWatch();
+    });
+
     private async void ToggleFleetAlerts(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         if (FleetAlerts.IsChecked == true)
@@ -313,14 +323,18 @@ public partial class FleetLinkWindow : Window
         else
         {
             File.Delete(fleetAlertsPath);
-            await StopFleetWatchAsync();
+            if (!HasActiveMembership()) await StopFleetWatchAsync();
         }
     });
+
+    private bool HasActiveMembership() =>
+        AvailableFleets.Any(fleet => fleet.Membership is "pending" or "joined");
 
     private void StartFleetWatch()
     {
         if (stopped || discoveryTask is not null || pairing is null || Enabled.IsChecked != true ||
-            FleetAlerts.IsChecked != true || plugin is not IFleetDiscoveryPlugin discovery) return;
+            plugin is not IFleetDiscoveryPlugin discovery) return;
+        if (FleetAlerts.IsChecked != true && !HasActiveMembership()) return;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         discoveryCancellation = cancellation;
         discoveryTask = WatchAsync(discovery, cancellation);
@@ -339,8 +353,9 @@ public partial class FleetLinkWindow : Window
                 ShowFleets(update);
                 if (update.State != FleetDiscoveryState.Available) continue;
                 var added = update.Fleets.Where(fleet => !seen.Contains(fleet.Id)).ToArray();
-                if (added.Length != 0) FleetsAvailable?.Invoke(string.Join(", ", added.Select(fleet => fleet.Name)));
+                if (FleetAlerts.IsChecked == true && added.Length != 0) FleetsAvailable?.Invoke(string.Join(", ", added.Select(fleet => fleet.Name)));
                 seen = update.Fleets.Select(fleet => fleet.Id).ToHashSet();
+                if (FleetAlerts.IsChecked != true && !HasActiveMembership()) break;
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

@@ -24,7 +24,30 @@
      <Button x:Name="CheckFleets" Content="Check for live fleets" HorizontalAlignment="Left" Padding="12,4"
              Margin="0,4" Click="CheckLiveFleets"/>
      <TextBlock x:Name="FleetStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-     <ItemsControl x:Name="Fleets" DisplayMemberPath="Name"/>
+     <ItemsControl x:Name="Fleets">
+       <ItemsControl.ItemTemplate>
+         <DataTemplate>
+           <DockPanel Margin="0,4">
+             <Button DockPanel.Dock="Right" Content="{Binding MembershipAction}" Padding="8,3"
+                     Click="ChangeFleetMembership">
+               <Button.Style>
+                 <Style TargetType="Button">
+                   <Style.Triggers>
+                     <DataTrigger Binding="{Binding MembershipAction}" Value="{x:Null}">
+                       <Setter Property="Visibility" Value="Collapsed"/>
+                     </DataTrigger>
+                   </Style.Triggers>
+                 </Style>
+               </Button.Style>
+             </Button>
+             <StackPanel>
+               <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+               <TextBlock Text="{Binding MembershipLabel}"/>
+             </StackPanel>
+           </DockPanel>
+         </DataTemplate>
+       </ItemsControl.ItemTemplate>
+     </ItemsControl>
      <Separator Margin="0,12,0,6"/>
      <TextBlock Text="Sharing continues with this window closed." TextWrapping="Wrap" Margin="0,6,0,0"/>
      <TextBlock x:Name="SharingStatus" TextWrapping="Wrap" Margin="0,6"/>

@@ -22,6 +22,32 @@ public interface IFleetDiscoveryPlugin
     IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken);
 }
 
-public sealed record DiscoverableFleet(string Id, string Name);
+public interface IFleetMembershipPlugin
+{
+    Task<string> ChangeFleetMembershipAsync(string fleetId, bool leave, CancellationToken cancellationToken);
+}
+
+public sealed record DiscoverableFleet(string Id, string Name)
+{
+    public string? Membership { get; init; }
+
+    public string? MembershipLabel => Membership switch
+    {
+        "pending" => "Awaiting commander approval",
+        "joined" => "Joined",
+        "rejected" => "Request rejected",
+        "ended" => "Fleet ended",
+        _ => null,
+    };
+
+    public string? MembershipAction => Membership switch
+    {
+        "none" => "Request to join",
+        "pending" => "Cancel request",
+        "joined" => "Leave fleet",
+        "rejected" => "Clear rejection",
+        _ => null,
+    };
+}
 public sealed record FleetDiscoveryUpdate(FleetDiscoveryState State, IReadOnlyList<DiscoverableFleet> Fleets);
 public enum FleetDiscoveryState { Available, Unsupported, Unavailable, AccessDenied, PairingRevoked }

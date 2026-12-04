@@ -7,7 +7,7 @@ using FleetLink.Contracts;
 
 namespace FleetLink.Core;
 
-internal sealed record FleetDiscoverySettings(Uri Url, int PollIntervalMs);
+internal sealed record FleetDiscoverySettings(Uri Url, int PollIntervalMs, bool Membership);
 
 public sealed partial class PairingClient
 {
@@ -23,7 +23,8 @@ public sealed partial class PairingClient
             !discovery.TryGetProperty("pollIntervalMs", out var interval) || interval.ValueKind != JsonValueKind.Number ||
             !interval.TryGetInt32(out var ms) || ms <= 0)
             return null;
-        return new FleetDiscoverySettings(url, Math.Clamp(ms, 5000, 300000));
+        return new FleetDiscoverySettings(url, Math.Clamp(ms, 5000, 300000),
+            discovery.TryGetProperty("membership", out var membership) && membership.ValueKind == JsonValueKind.True);
     }
 
     public async IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(PairedMember member,
@@ -75,8 +76,30 @@ public sealed partial class PairingClient
 
         var document = await response.Content.ReadFromJsonAsync<JsonElement>(token).ConfigureAwait(false);
         var fleets = document.GetProperty("fleets").EnumerateArray()
-            .Select(entry => new DiscoverableFleet(Required(entry, "id"), Required(entry, "name"))).ToArray();
+            .Select(entry => new DiscoverableFleet(Required(entry, "id"), Required(entry, "name"))
+            {
+                Membership = settings.Membership && entry.TryGetProperty("membership", out var state) &&
+                    state.ValueKind == JsonValueKind.String ? state.GetString() : null,
+            }).ToArray();
         return new FleetDiscoveryUpdate(FleetDiscoveryState.Available, fleets);
+    }
+
+    public async Task<string> ChangeFleetMembershipAsync(PairedMember member, string fleetId, bool leave, CancellationToken token)
+    {
+        var fresh = await DiscoverAsync(member.Service.Server.AbsoluteUri, token).ConfigureAwait(false);
+        if (!SameOrigin(member.Service.Api, fresh.Api) || fresh.FleetDiscovery is not { Membership: true } settings)
+            throw new InvalidOperationException("Fleet membership is unavailable on this server.");
+        var url = new UriBuilder(settings.Url)
+        {
+            Path = settings.Url.AbsolutePath.TrimEnd('/') + "/" + Uri.EscapeDataString(fleetId) + "/membership",
+        }.Uri;
+        using var request = new HttpRequestMessage(leave ? HttpMethod.Delete : HttpMethod.Put, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", member.Token);
+        using var response = await http.SendAsync(request, token).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Conflict) return "ended";
+        response.EnsureSuccessStatusCode();
+        var document = await response.Content.ReadFromJsonAsync<JsonElement>(token).ConfigureAwait(false);
+        return Required(document, "state");
     }
 
     private static FleetDiscoveryUpdate Empty(FleetDiscoveryState state) => new(state, Array.Empty<DiscoverableFleet>());
