@@ -124,7 +124,7 @@ public sealed class TelemetryForwarder(PairingClient client)
             return true;
         }
 
-        var hello = JsonSerializer.Serialize(new { type = "hello", agent = "fleetlink-forwarder", version = "0.2.0", protocol = settings.Protocol });
+        var hello = JsonSerializer.Serialize(new { type = "hello", agent = "fleetlink-forwarder", version = typeof(TelemetryForwarder).Assembly.GetName().Version!.ToString(3), protocol = settings.Protocol });
         if (!await Send(hello, token).ConfigureAwait(false))
             throw new InvalidDataException("The service message limit is too small.");
 

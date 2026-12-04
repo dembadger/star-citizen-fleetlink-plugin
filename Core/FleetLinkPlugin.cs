@@ -4,7 +4,7 @@ using FleetLink.Core.Wire;
 
 namespace FleetLink.Core;
 
-public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin
+public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin
 {
     private readonly PairingStore store = new(credentialFile);
     private readonly PairingClient client = new();
@@ -63,6 +63,9 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin
             progress.Report(ShareStatus.Revoked);
         }
     }
+
+    public IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken) =>
+        client.WatchFleetsAsync(member ?? throw new InvalidOperationException("Pair this device to discover fleets."), cancellationToken);
 
     public void Dispose() => client.Dispose();
 

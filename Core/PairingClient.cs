@@ -10,6 +10,8 @@ public sealed record Service(Uri Server, string Name, Uri Api, Uri Pair, Uri Unp
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public TelemetrySettings? Telemetry { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal FleetDiscoverySettings? FleetDiscovery { get; init; }
 }
 public sealed record PairedMember(Service Service, string UserName, string Token)
 {
@@ -71,7 +73,10 @@ public sealed partial class PairingClient : IDisposable
             if ((!server.IsLoopback && api.IsLoopback) || !SameOrigin(api, pair) || !SameOrigin(api, unpair))
                 throw new InvalidDataException("The pairing endpoints must belong to the displayed API host.");
             return new Service(server, Required(service, "name"), api, pair, unpair,
-                Required(pairing, "instructions"), code.GetProperty("length").GetInt32(), Required(code, "alphabet")) { Telemetry = ReadTelemetry(manifest, api) };
+                Required(pairing, "instructions"), code.GetProperty("length").GetInt32(), Required(code, "alphabet")) {
+                    Telemetry = ReadTelemetry(manifest, api),
+                    FleetDiscovery = ReadFleetDiscovery(manifest, api)
+                };
         }
         throw new InvalidDataException("Too many server redirects.");
     }

@@ -14,6 +14,12 @@ public partial class FleetLinkWindow : Window
     private readonly PluginRuntime runtime;
     private readonly IFleetLinkPlugin plugin;
     private readonly string disabledPath;
+    private readonly string fleetAlertsPath;
+    private CancellationTokenSource? discoveryCancellation;
+    private Task? discoveryTask;
+    public event Action<string>? FleetsAvailable;
+    public event Action? FleetListChanged;
+    public IReadOnlyList<DiscoverableFleet> AvailableFleets { get; private set; } = Array.Empty<DiscoverableFleet>();
     private readonly string label;
     private readonly Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source;
     private readonly bool embedded;
@@ -49,7 +55,9 @@ public partial class FleetLinkWindow : Window
         this.source = source;
         this.embedded = embedded;
         disabledPath = Path.Combine(settingsDirectory, "disabled");
-        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 2, 0));
+        fleetAlertsPath = Path.Combine(settingsDirectory, "fleet-alerts");
+        FleetAlerts.IsChecked = File.Exists(fleetAlertsPath);
+        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 3, 0));
         plugin = runtime.Open(Path.Combine(settingsDirectory, "pair.dat"));
         Enabled.IsChecked = !File.Exists(disabledPath);
         try { pairing = plugin.LoadPairing(); }
@@ -60,6 +68,7 @@ public partial class FleetLinkWindow : Window
             ? $"Using bundled FleetLink {runtime.ActiveVersion} after the installed update failed to load."
             : $"FleetLink {runtime.ActiveVersion}";
         checks = CheckUpdatesAsync();
+        StartFleetWatch();
     }
 
     public async Task StopAsync()
@@ -67,6 +76,7 @@ public partial class FleetLinkWindow : Window
         if (stopped) return;
         stopped = true;
         lifetime.Cancel();
+        await StopFleetWatchAsync();
         await PauseAsync("quit");
         if (operation is not null) await operation;
         await checks;
@@ -159,6 +169,7 @@ public partial class FleetLinkWindow : Window
             if (Enabled.IsChecked == true) File.Delete(disabledPath);
             else
             {
+                await StopFleetWatchAsync();
                 await PauseAsync("paused");
                 Directory.CreateDirectory(Path.GetDirectoryName(disabledPath)!);
                 File.WriteAllText(disabledPath, "");
@@ -167,6 +178,7 @@ public partial class FleetLinkWindow : Window
         });
         Enabled.IsChecked = !File.Exists(disabledPath);
         Display();
+        StartFleetWatch();
     }
 
     private async void Discover(object sender, RoutedEventArgs e) => await RunAsync(async () =>
@@ -185,10 +197,12 @@ public partial class FleetLinkWindow : Window
         Code.Clear();
         pairing = await plugin.PairAsync(code, label);
         Display();
+        StartFleetWatch();
     });
 
     private async void Unpair(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
+        await StopFleetWatchAsync();
         await PauseAsync("paused");
         await plugin.UnpairAsync();
         pairing = null;
@@ -223,6 +237,8 @@ public partial class FleetLinkWindow : Window
             {
                 pairing = null;
                 service = null;
+                discoveryCancellation?.Cancel();
+                ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.PairingRevoked, Array.Empty<DiscoverableFleet>()));
                 Display();
                 Status.Text = "Pairing revoked. Find the server to pair again.";
                 return;
@@ -269,6 +285,95 @@ public partial class FleetLinkWindow : Window
         catch (Exception) { /* The sharing handler reports failures. */ }
         Display();
         if (pairing is not null) SetSharingStatus($"Paired as {pairing.UserName} · sharing paused");
+    }
+
+    private async void CheckLiveFleets(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        if (pairing is null || plugin is not IFleetDiscoveryPlugin discovery) return;
+        FleetStatus.Text = "Checking for live fleets…";
+        await using var updates = discovery.WatchFleetsAsync(lifetime.Token).GetAsyncEnumerator();
+        if (await updates.MoveNextAsync()) ShowFleets(updates.Current);
+        StartFleetWatch();
+    });
+
+    private async void ToggleFleetAlerts(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        if (FleetAlerts.IsChecked == true)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(fleetAlertsPath)!);
+            File.WriteAllText(fleetAlertsPath, "");
+            StartFleetWatch();
+        }
+        else
+        {
+            File.Delete(fleetAlertsPath);
+            await StopFleetWatchAsync();
+        }
+    });
+
+    private void StartFleetWatch()
+    {
+        if (stopped || discoveryTask is not null || pairing is null || Enabled.IsChecked != true ||
+            FleetAlerts.IsChecked != true || plugin is not IFleetDiscoveryPlugin discovery) return;
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        discoveryCancellation = cancellation;
+        discoveryTask = WatchAsync(discovery, cancellation);
+    }
+
+    private async Task WatchAsync(IFleetDiscoveryPlugin discovery, CancellationTokenSource cancellation)
+    {
+        // Start after StartFleetWatch has installed the task and cancellation source.
+        await Task.Yield();
+        var seen = new HashSet<string>();
+        CheckFleets.IsEnabled = false;
+        try
+        {
+            await foreach (var update in discovery.WatchFleetsAsync(cancellation.Token))
+            {
+                ShowFleets(update);
+                if (update.State != FleetDiscoveryState.Available) continue;
+                var added = update.Fleets.Where(fleet => !seen.Contains(fleet.Id)).ToArray();
+                if (added.Length != 0) FleetsAvailable?.Invoke(string.Join(", ", added.Select(fleet => fleet.Name)));
+                seen = update.Fleets.Select(fleet => fleet.Id).ToHashSet();
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Unavailable, Array.Empty<DiscoverableFleet>()));
+        }
+        finally
+        {
+            discoveryCancellation = null;
+            discoveryTask = null;
+            cancellation.Dispose();
+            CheckFleets.IsEnabled = true;
+        }
+    }
+
+    private async Task StopFleetWatchAsync()
+    {
+        discoveryCancellation?.Cancel();
+        if (discoveryTask is not null) await discoveryTask;
+        AvailableFleets = Array.Empty<DiscoverableFleet>();
+        Fleets.ItemsSource = AvailableFleets;
+        FleetStatus.Text = "";
+        FleetListChanged?.Invoke();
+    }
+
+    private void ShowFleets(FleetDiscoveryUpdate update)
+    {
+        AvailableFleets = update.Fleets;
+        Fleets.ItemsSource = AvailableFleets;
+        FleetStatus.Text = update.State switch
+        {
+            FleetDiscoveryState.Available => AvailableFleets.Count == 0 ? "No fleets are live." : "",
+            FleetDiscoveryState.Unsupported => "Fleet discovery is unavailable on this server.",
+            FleetDiscoveryState.AccessDenied => "This member cannot access fleet discovery.",
+            FleetDiscoveryState.PairingRevoked => "Pair this device again to discover fleets.",
+            _ => "Could not reach fleet discovery."
+        };
+        FleetListChanged?.Invoke();
     }
 
     private async void InstallUpdate(object sender, RoutedEventArgs e) => await RunAsync(async () =>

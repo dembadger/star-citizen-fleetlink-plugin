@@ -28,11 +28,11 @@ jobs:
           Copy-Item LICENSE plugin-files/
           Copy-Item Core/Telemetry/LICENSE-MPL-2.0.txt plugin-files/
           Remove-Item plugin-files/*.pdb
-          Compress-Archive -Path plugin-files/* -DestinationPath FleetLink-plugin-abi1.zip
+          Compress-Archive -Path plugin-files/* -DestinationPath FleetLink-plugin-abi2.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: FleetLink-plugin-abi1
-          path: FleetLink-plugin-abi1.zip
+          name: FleetLink-plugin-abi2
+          path: FleetLink-plugin-abi2.zip
           if-no-files-found: error
 
   release:
@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: FleetLink-plugin-abi1
+          name: FleetLink-plugin-abi2
       - name: Publish plugin update
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,4 +52,4 @@ jobs:
           PLUGIN_TAG: ${{ github.ref_name }}
         run: |
           [[ "$PLUGIN_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          gh release create "$PLUGIN_TAG" FleetLink-plugin-abi1.zip --verify-tag --generate-notes
+          gh release create "$PLUGIN_TAG" FleetLink-plugin-abi2.zip --verify-tag --generate-notes

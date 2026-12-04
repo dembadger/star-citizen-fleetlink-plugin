@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>FleetLink.Core</AssemblyName>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Contracts/Contracts.csproj" PrivateAssets="All" />
