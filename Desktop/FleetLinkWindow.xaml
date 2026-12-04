@@ -1,0 +1,34 @@
+<Window x:Class="FleetLink.Desktop.FleetLinkWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="FleetLink" Width="480" Height="450"
+ MinWidth="370" MinHeight="300" WindowStartupLocation="CenterOwner">
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
+  <StackPanel Margin="24" x:Name="Form">
+   <TextBlock FontSize="23" FontWeight="SemiBold" Text="FleetLink"/>
+   <CheckBox x:Name="Enabled" Margin="0,12,0,8" Content="Enable FleetLink plugin" ToolTip="Enables setup. Use Start sharing to send telemetry." Click="ToggleEnabled"/>
+   <StackPanel x:Name="Settings">
+    <Label Content="_Server address" Target="{Binding ElementName=Address}"/>
+    <TextBox x:Name="Address" Padding="6" TextChanged="AddressChanged"/>
+    <Button x:Name="Find" Content="Find server" HorizontalAlignment="Left" Margin="0,8" Padding="12,4" Click="Discover"/>
+    <TextBlock x:Name="Identity" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <StackPanel x:Name="PairControls" Visibility="Collapsed">
+     <TextBlock x:Name="Instructions" TextWrapping="Wrap" Margin="0,8"/>
+     <Label Content="One-time _pairing code" Target="{Binding ElementName=Code}"/>
+     <PasswordBox x:Name="Code" Padding="6" MaxLength="64"/>
+     <Button Content="Pair this device" HorizontalAlignment="Left" Margin="0,8" Padding="12,4" Click="Pair"/>
+    </StackPanel>
+    <StackPanel x:Name="PairedControls" Visibility="Collapsed">
+     <TextBlock Text="Sharing continues with this window closed." TextWrapping="Wrap" Margin="0,6,0,0"/>
+     <TextBlock x:Name="SharingStatus" TextWrapping="Wrap" Margin="0,6"/>
+     <WrapPanel>
+      <Button x:Name="Share" Content="Start sharing" Margin="0,0,6,0" Padding="12,4" Click="ToggleShare"/>
+      <Button Content="Unpair this device" Padding="12,4" Click="Unpair"/>
+     </WrapPanel>
+    </StackPanel>
+   </StackPanel>
+   <TextBlock x:Name="Status" Margin="0,8" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+   <Separator Margin="0,4"/>
+   <TextBlock x:Name="UpdateStatus" Margin="0,8" TextWrapping="Wrap"/>
+   <Button x:Name="Install" Content="Install plugin update" Visibility="Collapsed" HorizontalAlignment="Left" Padding="12,4" Click="InstallUpdate"/>
+  </StackPanel>
+ </ScrollViewer>
+</Window>

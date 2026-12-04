@@ -1,0 +1,103 @@
+using System.Runtime.CompilerServices;
+using FleetLink.Contracts;
+using FleetLink.Core.Wire;
+
+namespace FleetLink.Core;
+
+public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin
+{
+    private readonly PairingStore store = new(credentialFile);
+    private readonly PairingClient client = new();
+    private Service? service;
+    private PairedMember? member;
+
+    public PairingIdentity? LoadPairing()
+    {
+        member = store.Load();
+        return member is null ? null : Describe(member);
+    }
+
+    public async Task<ServiceIdentity> DiscoverAsync(string address)
+    {
+        service = await client.DiscoverAsync(address).ConfigureAwait(false);
+        return Describe(service);
+    }
+
+    public async Task<PairingIdentity> PairAsync(string code, string deviceLabel)
+    {
+        if (member is not null) throw new InvalidOperationException("Unpair this device before pairing again.");
+        if (service is null) throw new InvalidOperationException("Find the FleetLink server first.");
+        var paired = await client.PairAsync(service, code, deviceLabel).ConfigureAwait(false);
+        try { store.Save(paired); }
+        catch
+        {
+            try { await client.UnpairAsync(paired).ConfigureAwait(false); }
+            catch (HttpRequestException) { }
+            catch (TaskCanceledException) { }
+            throw;
+        }
+        member = paired;
+        return Describe(paired);
+    }
+
+    public async Task UnpairAsync()
+    {
+        if (member is null) return;
+        await client.UnpairAsync(member).ConfigureAwait(false);
+        store.Clear();
+        member = null;
+    }
+
+    public async Task ShareAsync(IAsyncEnumerable<ReadOnlyMemory<byte>> frames, IProgress<ShareStatus> progress,
+        Func<string> stopReason, CancellationToken cancellationToken)
+    {
+        if (member is not { } paired) throw new InvalidOperationException("Pair this device before sharing.");
+        var forwarder = new TelemetryForwarder(client);
+        var bridge = new StatusBridge(progress);
+        await forwarder.RunAsync(paired, ParseFrames(frames, cancellationToken),
+            bridge, stopReason, cancellationToken).ConfigureAwait(false);
+        if (bridge.Revoked)
+        {
+            store.Clear();
+            member = null;
+            progress.Report(ShareStatus.Revoked);
+        }
+    }
+
+    public void Dispose() => client.Dispose();
+
+    private static async IAsyncEnumerable<TelemetryStreamResponse> ParseFrames(IAsyncEnumerable<ReadOnlyMemory<byte>> input,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var frame in input.WithCancellation(cancellationToken).ConfigureAwait(false))
+            yield return TelemetryStreamResponse.Parser.ParseFrom(frame.Span);
+    }
+
+    private static ServiceIdentity Describe(Service value) =>
+        new(value.Server.AbsoluteUri, value.Name, value.Api.Authority, value.Instructions);
+    private static PairingIdentity Describe(PairedMember value) => new(value.UserName, Describe(value.Service));
+
+    private sealed class StatusBridge(IProgress<ShareStatus> progress) : IProgress<ForwardingState>
+    {
+        public bool Revoked { get; private set; }
+
+        public void Report(ForwardingState value)
+        {
+            if (value == ForwardingState.Revoked)
+            {
+                Revoked = true;
+                return;
+            }
+            progress.Report(value switch
+            {
+                ForwardingState.WaitingForTelemetry => ShareStatus.WaitingForTelemetry,
+                ForwardingState.Connecting => ShareStatus.Connecting,
+                ForwardingState.Sharing => ShareStatus.Sharing,
+                ForwardingState.AnotherSource => ShareStatus.AnotherSource,
+                ForwardingState.Retrying => ShareStatus.Retrying,
+                ForwardingState.Disabled => ShareStatus.Disabled,
+                _ => throw new ArgumentOutOfRangeException(nameof(value))
+            });
+        }
+    }
+}

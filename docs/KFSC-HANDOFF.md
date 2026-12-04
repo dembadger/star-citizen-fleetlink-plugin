@@ -1,0 +1,38 @@
+# FleetLink implementation handoff for KFSC
+
+Prepared for Shingly and the KFSC contributors. This is a proposed sequence. Each row should ship behind its own test gate so the existing Live board can keep receiving telemetry throughout the rollout.
+
+## What is working today
+
+Step 3 was tested against the live KFSC board with simulator data. Both Windows apps pair and forward from the same shared plugin, using separate device credentials. The companion keeps forwarding with Settings closed and exposes its controls on the main window. The standalone can run in the system tray. The loopback tests cover contention and retry when another agent owns the telemetry connection. A live plugin-update release is a separate acceptance test.
+
+## Remaining steps
+
+| Step | KFSC work | Badger’s app work | Acceptance test |
+|---|---|---|---|
+| **4. Discover open fleets** | Advertise a versioned member connection in the FleetLink manifest when enabled. Authenticate it against the paired member. Return an initial list of fleets visible to that member, then send availability updates. Add a FleetLink panel to the existing passive Live view. Show the fleet list and expose create and end controls to authorized commanders. | Add the member connection to the shared plugin. Show available fleets in FleetView and standalone status. Make availability notifications opt-in. | With the game closed, open a test fleet. An eligible member sees it, an ineligible member does not, and a member who opted out sees it only when checking manually. Close the fleet during a disconnect and verify the list clears on reconnect. |
+| **5. Join and leave** | Add password, whitelist and commander-approval admission. Keep fleet membership and policy checks server-side. Return distinct pending, joined, rejected and ended states. | Add a bezel and touch action for each visible fleet. Use the Windows settings window for entering a fleet password. Surface approval status and clear fleet data on leave. | Test all three admission modes. Approve one request with the panel open, then remove the member and verify fleet-only data is cleared. |
+| **6. Deliver and acknowledge an order** | Give commanders a way to send, replace and clear a text order for one member. Assign an order ID, record acknowledgement and include the current outstanding order when a member reconnects. | Display the order on FleetView and map a bezel button to **Acknowledge**. The standalone status window receives the same order. | Send one order to one member. Confirm delivery to the intended member and acknowledgement on CIC. Reconnect and verify the current order is restored without a duplicate alert. |
+| **7. Assign groups and health feeds** | Add named groups and reusable presets. Start with **FPS Crew**, which grants members access to squadmates’ available health feeds. Scope subscriptions server-side, remove them immediately on membership changes and carry a freshness timestamp. | Render assigned health meters and distinguish current, stale and unavailable readings. Process the same assignments in the shared plugin for both hosts. | Put A and B in one crew and C outside it. A sees B’s health and C receives no crew feed. Disconnect B, then remove B from the crew. Check that A first sees a stale reading and then loses access. |
+| **8. FleetView break-in and restore** | Reuse fleet availability, membership and closure from the earlier steps. | Let members choose a slot for opt-in break-in when a fleet is available or while joined. Restore the previous page when dismissed or ended. | Put Vitals on the left and Environment on the right. Permit break-in only on the right. Join, disconnect briefly, then leave. Verify the left is unaffected and the right restores Environment. Repeat on a remote MFD. |
+| **9. Optional Game.log feed** | Keep the existing canonical log format, filter version and reconnect catch-up rules. Confirm the test vectors against the deployed version. | Add optional read-only log discovery with a path picker. Expose parsed events locally. Forward only the privacy-filtered form when sharing is enabled. | Replay a quantum arrival and a line the filter must drop. Confirm the arrival appears locally with FleetLink disabled, only the permitted line is shared, and reconnect catch-up doesn’t duplicate the alert. |
+
+Structured headings and destinations can follow the Step 6 text-order playtest. Step 9 can move earlier if local log-derived MFD events are useful independently.
+
+### Game.log ownership
+
+Both Windows apps will use one shared input library for file discovery, tailing, rotation and parsing. Each host owns its file path and read settings. The input library emits typed local events that the MFD can use on its own. The FleetLink plugin consumes those events and applies the KFSC allowlist, canonical format and catch-up rules before sending anything. The existing KFSC format and privacy test vectors remain the acceptance contract.
+
+## First KFSC contribution
+
+Start with a small Step 4 PR for an **opt-in member connection and a read-only fleet list**, advertised as an optional capability. Keep the current agent socket and v2 telemetry contract available. Fleet discovery and orders need to work while a member is in menus, has paused sharing or has the game closed. Give the new connection its own session lifecycle so it cannot displace the active forwarding source. Put the new controls in an additional panel on the existing passive Live view. Keep the telemetry board available, and make the first panel show fleet availability and authorized create and end controls. Add membership and orders in the later steps.
+
+Keep the feature disabled by default, use additive database changes if a migration is needed, and test with a private test fleet. Existing clients should still pair, connect and update the Live board with the feature both off and on. Check that turning the feature off removes the additional panel and leaves the passive Live view usable. Include tests for an unauthenticated request, a valid member seeing only eligible fleets and a reconnect receiving the current list. Keep the existing pairing credential’s authorization narrow and agree how the member connection gets its own scope before enabling it on a shared server.
+
+Badger can prepare the server changes and tests as a contributor while implementing the client against a local fixture. Ask Shingly to review membership rules and credential scope, and to help enable the feature in the shared environment if deployment or configuration access is needed. Step 4 can be reviewed and deployed disabled before join, orders or feed assignment work begins.
+
+## First org playtest
+
+Use one commander and two members. One runs the MFD companion and one runs the standalone. Open a test fleet, join from the MFD, send and acknowledge an order, and end the fleet. Once the group preset is ready, assign both to the same crew and verify one member’s simulator health reaches the other’s MFD.
+
+[Current KFSC FleetLink contract](https://github.com/ShinglyGS/kfsc/blob/main/docs/fleetlink.md)
