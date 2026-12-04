@@ -2,6 +2,60 @@
 
 Prepared for Shingly and the KFSC contributors. This is a proposed sequence. Each row should ship behind its own test gate so the existing Live board can keep receiving telemetry throughout the rollout.
 
+## Product boundaries
+
+KFSC is KarmaFleet's site and can retain its branding, guild policies, and deployment settings. FleetLink, the Windows forwarder, and MobiGlass should be reusable by other orgs. Keep service endpoints, org identity, branding, and Discord guild or channel settings configurable. An org using the full stack should be able to deploy it under its own name and URLs.
+
+FleetLink and Discord are optional integrations in MobiGlass. A solo player should be able to install the app, configure MFDs, and use local telemetry and layouts day to day without pairing, signing in, or connecting to a fleet service.
+
+Validate both setups as features are added: a solo install with FleetLink disabled, and a second org with its own branding, service URL, Discord configuration, and fleet permissions.
+
+## Working practices
+
+Use this checklist across KFSC, the FleetLink plugin, both Windows apps, and
+the simulator.
+
+- **Record each test build.** In the PR or existing test notes, record the
+  KFSC commit and environment, pinned FleetLink plugin commit, Windows build
+  IDs and artifact links, and the simulator scenario or version used. Include
+  a short summary of changes and any checks still pending. Use the app's
+  displayed build ID when reporting a Windows issue.
+- **Make local setup repeatable.** Keep a single documented startup command
+  or script for the local stack. Have it create the local data directory,
+  start the API with explicit development settings, apply migrations, and
+  check API health and the expected FleetLink manifest capabilities. Use the
+  local stack for routine work. Reserve a separate hosted test deployment for
+  checks that need real Discord accounts or hosted behavior.
+- **Check contracts across repos.** When changing a telemetry field, RPC, or
+  manifest capability, verify the simulator, plugin, and applicable clients
+  against the same representative fixture or descriptor. Check wire
+  compatibility where protobuf copies differ. Keep the plugin revision
+  pinned and make compatibility changes explicit.
+- **Turn real failures into targeted checks.** Add the smallest automated
+  regression that catches the failure. For example, check plugin loading
+  after garbage collection, or exercise isolated telemetry with two fleets
+  and an org viewer.
+- **Keep manual checks short.** Use the simulator and real Windows hardware
+  for behavior CI cannot see, such as tray alerts, MFD controls, and the
+  commander's workflow. Write the expected result and report what actually
+  happened, including the build ID.
+- **Define access before changing a data flow.** Record who can send or view
+  it, what stops it, and what is retained. Check the permitted and denied
+  cases locally before a release. Keep solo MFD operation in the acceptance
+  checks when changes touch optional FleetLink or Discord features.
+
+### Test sequence
+
+1. **GitHub Actions** runs the unit tests and functional harnesses, including
+   compatibility and access-control checks relevant to the change, then builds
+   the Windows test artifacts.
+2. **Proxmox Windows VM** runs the first end-to-end user pass with those artifacts,
+   the telemetry simulator, and the local KFSC stack. Use a clean snapshot for
+   installation and pairing checks. Record the build IDs, scenario, and results.
+3. **Badger's final acceptance pass** uses the same builds on the real Windows
+   machine. Confirm cockpit usability, physical MFD placement and rotation,
+   WinWing controls, and any behavior that needs real hardware or gameplay.
+
 ## What is working today
 
 Step 3 was tested against the live KFSC board with simulator data. Both Windows apps pair and forward from the same shared plugin, using separate device credentials. The companion keeps forwarding with Settings closed and exposes its controls on the main window. The standalone can run in the system tray. The loopback tests cover contention and retry when another agent owns the telemetry connection. A live plugin-update release is a separate acceptance test.
@@ -22,6 +76,55 @@ Structured headings and destinations can follow the Step 6 text-order playtest. 
 ### Game.log ownership
 
 Both Windows apps will use one shared input library for file discovery, tailing, rotation and parsing. Each host owns its file path and read settings. The input library emits typed local events that the MFD can use on its own. The FleetLink plugin consumes those events and applies the KFSC allowlist, canonical format and catch-up rules before sending anything. The existing KFSC format and privacy test vectors remain the acceptance contract.
+
+## Telemetry audiences
+
+- **Org-wide sharing** is the existing opt-in for showing telemetry on the org's Live board.
+- **Fleet-only sharing** starts by default when the member is admitted to a live fleet. State that behavior beside the join action, show the active fleet as the sharing audience, and provide a pause control.
+- Enforce the audience on the server. Only admitted members of that fleet can receive its telemetry. Leaving, removal, loss of access, or the fleet ending stops the fleet stream. Keep the member's org-wide choice independent. Fleet-only telemetry must never fall back to the org board.
+- Test with two live fleets and three viewers: a member of the sharing fleet, a member of the other fleet, and a viewer on the org Live board. Only the first should receive fleet-only telemetry, and access should end immediately on removal or fleet closure.
+
+## Future feature: fleet roles and join requests
+
+Let a commander publish the roles their fleet needs and set how many positions
+are available for each. When requesting to join, a member can request an open
+role or join without a preference. Show that preference in the commander's
+approval queue, and let the commander confirm or change the assignment. Keep
+requested and confirmed positions distinct so simultaneous requests cannot
+overfill a role. Leaving the fleet releases the confirmed position.
+
+### Ship and crew groups
+
+Let commanders organize roles under named groups such as a particular ship.
+A group can combine fixed seats and roles with a configurable shared capacity.
+For example, a Perseus group can have one pilot position, two gunner slots, and
+a general crew group with room for several members. Support multiple ships of
+the same model as distinct groups.
+
+Show openings by ship and role when a member requests to join. The member can
+request a specific seat or a place in a shared crew group. The commander sees
+that preference and confirms an assignment against the relevant capacity.
+
+### Fleet-wide role groups
+
+Commanders can also create groups independent of ships, such as Boarding Team,
+Medical, or Recon. Group membership can overlap with ship assignments and other
+groups. For example, someone can hold a general crew position on the Perseus and
+also be on the Boarding Team. Show both assignments on the roster, track
+capacity separately for each group, and let commanders change one assignment
+independently of the others.
+
+## Future feature: Discord fleet operations
+
+Discord is the org's primary comms channel. Start by letting members see upcoming KFSC fleets from Discord, with the start time, RSVP state, and a link to the KFSC op. Let members RSVP from Discord. In a follow-up, let authorized commanders create, reschedule, and cancel ops there. Announce changes in the appropriate Discord channel.
+
+Keep KFSC as the source of truth for the schedule and RSVPs. Apply the same fleet visibility and commander permissions in both places, including for guild-restricted ops.
+
+**Acceptance test:** Schedule an op in KFSC and confirm an eligible member can find it and RSVP from Discord. Reschedule it from Discord as a commander and verify the new time appears in both places. Confirm an ineligible member cannot see or change the op.
+
+### Longer-term MobiGlass comms exploration
+
+After Discord fleet scheduling and RSVPs are working, explore optional Discord comms features on the MFD. Start by considering which fleet-related channel or voice status would be useful at a glance and which shortcuts would help during an op. Agree on the scope with the org before committing to specific controls.
 
 ## First KFSC contribution
 
