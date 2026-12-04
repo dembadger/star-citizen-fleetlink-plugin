@@ -1,9 +1,29 @@
-# FleetLink shared plugin
+# Star Citizen FleetLink plugin
 
-The shared FleetLink client used by the Star Citizen MobiGlass companion and the standalone FleetLink forwarder. This repository owns pairing, Windows credential storage, telemetry filtering and the FleetLink forwarding connection.
+The shared Windows plugin for the [MobiGlass companion](https://github.com/dembadger/star-citizen-mobiglass) and the [standalone tray forwarder](https://github.com/dembadger/star-citizen-fleetlink). Both apps supply the same read-only telemetry format. The plugin handles pairing, encrypted credential storage, filtering, buffering, forwarding and reconnects. Each host has its own pairing and starts paused. KFSC accepts one active telemetry source per member.
 
-Run `dotnet run --project Checks -c Release` on Windows with the game and simulator closed. The tests use port 2942 for loopback gRPC and a separate local WebSocket endpoint.
+## Repository layout
 
-The client implementation is MIT licensed. The included read-only [telemetry schema](https://github.com/Sokren/sc-telemetry-deck/blob/6c368513b751c2a2a1a779c9b256dd7648db85a4/schema/sc_extrait.proto) is distributed under MPL 2.0. Its source and licence notice are in `Core/Telemetry`.
+| Project | Responsibility |
+|---|---|
+| `Core` | FleetLink manifest, pairing, credential store, protobuf decode, frame filtering and WebSocket forwarding |
+| `Contracts` | Versioned interface through which a host gives the plugin raw frames and receives status |
+| `PluginHost` | Loads the bundled or installed plugin, checks GitHub Releases and verifies and stages downloads |
+| `Desktop` | Shared Windows settings, Start/Pause controls and update notifications |
+| `Checks` | Loopback checks for pairing, forwarding, field filtering, contention, idle reconnect, revocation and bundled fallback |
 
-The fixed host contract is in `Contracts`. `PluginHost` checks the shared repository for newer ABI-compatible release assets, verifies the published SHA-256, and stages the update for the next launch. Hosts can use its four-hour polling interval and prompt for consent before staging. A bundled version is used if the installed update fails to load.
+The companion passes frames from its existing local telemetry subscriber. The standalone opens the loopback gRPC stream itself. The hosts pin this repository as a Git submodule for their bundled builds. The plugin handles the server connection in both.
+
+## Windows development and releases
+
+Use .NET 10. Close the game and simulator before running `dotnet run --project Checks -c Release`. The checks bind local gRPC on port 2942 and use a separate loopback WebSocket endpoint.
+
+The shared Windows workflow tests the code and packages `FleetLink-plugin-abi1.zip`. When releasing, keep the core version and release tag aligned, and provide release notes that describe the changes. A stable tag such as `v0.2.1` publishes the update ZIP after Windows checks pass. The apps look for a newer compatible asset on startup and every four hours. The user chooses **Install plugin update**, and a restart activates it. The loader checks the release digest before staging and falls back to the bundled plugin if an installed version cannot load.
+
+## KFSC roadmap
+
+The [KFSC handoff](docs/KFSC-HANDOFF.md) covers Steps 4–9, with ownership and a test gate for each step. Step 4 starts with a fleet list panel on KFSC’s existing Live view and an opt-in member connection. The existing telemetry feed remains available alongside it.
+
+## Licence
+
+The original implementation is MIT licensed. The read-only [telemetry schema](https://github.com/Sokren/sc-telemetry-deck/blob/6c368513b751c2a2a1a779c9b256dd7648db85a4/schema/sc_extrait.proto) retains its MPL 2.0 licence and notice in `Core/Telemetry`.
