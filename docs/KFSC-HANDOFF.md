@@ -59,6 +59,15 @@ Show openings by ship and role when a member requests to join. The member can
 request a specific seat or a place in a shared crew group. The commander sees
 that preference and confirms an assignment against the relevant capacity.
 
+### Fleet-wide role groups
+
+Commanders can also create groups independent of ships, such as Boarding Team,
+Medical, or Recon. Group membership can overlap with ship assignments and other
+groups. For example, someone can hold a general crew position on the Perseus and
+also be on the Boarding Team. Show both assignments on the roster, track
+capacity separately for each group, and let commanders change one assignment
+independently of the others.
+
 ## Future feature: Discord fleet operations
 
 Discord is the org's primary comms channel. Start by letting members see upcoming KFSC fleets from Discord, with the start time, RSVP state, and a link to the KFSC op. Let members RSVP from Discord. In a follow-up, let authorized commanders create, reschedule, and cancel ops there. Announce changes in the appropriate Discord channel.
