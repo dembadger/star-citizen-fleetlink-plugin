@@ -44,6 +44,18 @@ the simulator.
   cases locally before a release. Keep solo MFD operation in the acceptance
   checks when changes touch optional FleetLink or Discord features.
 
+### Test sequence
+
+1. **GitHub Actions** runs the unit tests and functional harnesses, including
+   compatibility and access-control checks relevant to the change, then builds
+   the Windows test artifacts.
+2. **Proxmox Windows VM** runs the first end-to-end user pass with those artifacts,
+   the telemetry simulator, and the local KFSC stack. Use a clean snapshot for
+   installation and pairing checks. Record the build IDs, scenario, and results.
+3. **Badger's final acceptance pass** uses the same builds on the real Windows
+   machine. Confirm cockpit usability, physical MFD placement and rotation,
+   WinWing controls, and any behavior that needs real hardware or gameplay.
+
 ## What is working today
 
 Step 3 was tested against the live KFSC board with simulator data. Both Windows apps pair and forward from the same shared plugin, using separate device credentials. The companion keeps forwarding with Settings closed and exposes its controls on the main window. The standalone can run in the system tray. The loopback tests cover contention and retry when another agent owns the telemetry connection. A live plugin-update release is a separate acceptance test.
