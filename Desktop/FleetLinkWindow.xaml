@@ -4,7 +4,7 @@
  <ScrollViewer VerticalScrollBarVisibility="Auto">
   <StackPanel Margin="24" x:Name="Form">
    <TextBlock FontSize="23" FontWeight="SemiBold" Text="FleetLink"/>
-   <CheckBox x:Name="Enabled" Margin="0,12,0,8" Content="Enable FleetLink plugin" Click="ToggleEnabled"/>
+   <CheckBox x:Name="Enabled" Margin="0,12,0,8" Content="Enable FleetLink plugin" ToolTip="Enables setup. Use Start sharing to send telemetry." Click="ToggleEnabled"/>
    <StackPanel x:Name="Settings">
     <Label Content="_Server address" Target="{Binding ElementName=Address}"/>
     <TextBox x:Name="Address" Padding="6" TextChanged="AddressChanged"/>
@@ -17,6 +17,7 @@
      <Button Content="Pair this device" HorizontalAlignment="Left" Margin="0,8" Padding="12,4" Click="Pair"/>
     </StackPanel>
     <StackPanel x:Name="PairedControls" Visibility="Collapsed">
+     <TextBlock Text="Sharing continues with this window closed." TextWrapping="Wrap" Margin="0,6,0,0"/>
      <TextBlock x:Name="SharingStatus" TextWrapping="Wrap" Margin="0,6"/>
      <WrapPanel>
       <Button x:Name="Share" Content="Start sharing" Margin="0,0,6,0" Padding="12,4" Click="ToggleShare"/>

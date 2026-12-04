@@ -194,8 +194,10 @@ public partial class FleetLinkWindow : Window
         stopReason = "paused";
         Share.Content = "Pause sharing";
         SharingStatus.Text = "Waiting for local telemetry…";
+        ShareStatus? lastState = null;
         var progress = new Progress<ShareStatus>(state =>
         {
+            lastState = state;
             if (sharing != cancellation && state != ShareStatus.Revoked) return;
             if (state == ShareStatus.Revoked)
             {
@@ -218,14 +220,21 @@ public partial class FleetLinkWindow : Window
 
         shareTask = Task.Run(() => plugin.ShareAsync(source(cancellation.Token), progress, () => stopReason, cancellation.Token));
         try { await shareTask; }
-        catch (Exception error) when (error is not OperationCanceledException) { Status.Text = error.Message; }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            Status.Text = $"Could not share telemetry. {error.GetBaseException().Message}";
+        }
         finally
         {
             shareTask = null;
             sharing = null;
             cancellation.Dispose();
             Share.Content = "Start sharing";
+            if (pairing is not null)
+                SharingStatus.Text = lastState == ShareStatus.Disabled
+                    ? "Paired · sharing disabled by the server"
+                    : $"Paired as {pairing.UserName} · sharing paused";
         }
     }
 
