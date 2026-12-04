@@ -39,6 +39,9 @@ public partial class FleetLinkWindow : Window
     public event Action? SharingStatusChanged;
     public string SharingDetails => SharingStatus.Text;
     public bool IsSharingRequested => sharing is not null;
+    public string FleetDiscoveryStatus => FleetStatus.Text;
+    public bool CanCheckLiveFleets => CanToggleSharing && plugin is IFleetDiscoveryPlugin;
+
     public bool CanToggleSharing => !stopped && Form.IsEnabled && pairing is not null && Enabled.IsChecked == true;
 
     private void SetSharingStatus(string details)
@@ -287,10 +290,13 @@ public partial class FleetLinkWindow : Window
         if (pairing is not null) SetSharingStatus($"Paired as {pairing.UserName} · sharing paused");
     }
 
-    private async void CheckLiveFleets(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private async void CheckLiveFleets(object sender, RoutedEventArgs e) => await CheckLiveFleetsAsync();
+
+    public Task CheckLiveFleetsAsync() => RunAsync(async () =>
     {
         if (pairing is null || plugin is not IFleetDiscoveryPlugin discovery) return;
         FleetStatus.Text = "Checking for live fleets…";
+        FleetListChanged?.Invoke();
         await using var updates = discovery.WatchFleetsAsync(lifetime.Token).GetAsyncEnumerator();
         if (await updates.MoveNextAsync()) ShowFleets(updates.Current);
         StartFleetWatch();
