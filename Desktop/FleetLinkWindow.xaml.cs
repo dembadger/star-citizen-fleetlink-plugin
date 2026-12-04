@@ -302,14 +302,29 @@ public partial class FleetLinkWindow : Window
         StartFleetWatch();
     });
 
-    private async void ChangeFleetMembership(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private async void ChangeFleetMembership(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: DiscoverableFleet fleet } ||
-            fleet.MembershipAction is null || plugin is not IFleetMembershipPlugin membership) return;
-        var state = await membership.ChangeFleetMembershipAsync(fleet.Id, fleet.Membership != "none", lifetime.Token);
-        var updated = AvailableFleets.Select(entry => entry.Id == fleet.Id ? entry with { Membership = state } : entry).ToArray();
-        ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
-        StartFleetWatch();
+        if (sender is FrameworkElement { DataContext: DiscoverableFleet fleet })
+            await ChangeFleetMembershipAsync(fleet.Id);
+    }
+
+    public Task ChangeFleetMembershipAsync(string fleetId) => RunAsync(async () =>
+    {
+        var fleet = AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId);
+        if (fleet?.MembershipAction is null || plugin is not IFleetMembershipPlugin membership ||
+            pairing is null || Enabled.IsChecked != true) return;
+        try
+        {
+            var state = await membership.ChangeFleetMembershipAsync(fleet.Id, fleet.Membership != "none", lifetime.Token);
+            var updated = AvailableFleets.Select(entry => entry.Id == fleet.Id ? entry with { Membership = state } : entry).ToArray();
+            ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
+            StartFleetWatch();
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException)
+        {
+            FleetStatus.Text = $"Could not update fleet membership. {error.Message}";
+            FleetListChanged?.Invoke();
+        }
     });
 
     private async void ToggleFleetAlerts(object sender, RoutedEventArgs e) => await RunAsync(async () =>
