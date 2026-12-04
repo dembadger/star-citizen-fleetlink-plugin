@@ -30,6 +30,16 @@ public partial class FleetLinkWindow : Window
     private string stopReason = "paused";
 
     public event Action? UpdateAvailable;
+    public event Action? SharingStatusChanged;
+    public string SharingSummary { get; private set; } = "Unpaired";
+    public string SharingDetails => SharingStatus.Text;
+
+    private void SetSharingStatus(string summary, string details)
+    {
+        SharingSummary = summary;
+        SharingStatus.Text = details;
+        SharingStatusChanged?.Invoke();
+    }
 
     public FleetLinkWindow(string settingsDirectory, string deviceLabel,
         Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source, bool embedded)
@@ -127,7 +137,9 @@ public partial class FleetLinkWindow : Window
         PairControls.Visibility = pairing is null && service is not null ? Visibility.Visible : Visibility.Collapsed;
         PairedControls.Visibility = pairing is not null ? Visibility.Visible : Visibility.Collapsed;
         Instructions.Text = current?.PairingInstructions ?? "";
-        if (pairing is not null && sharing is null) SharingStatus.Text = $"Paired as {pairing.UserName} · sharing paused";
+        if (Enabled.IsChecked != true) SetSharingStatus("Disabled", "The FleetLink plugin is disabled.");
+        else if (pairing is null) SetSharingStatus("Unpaired", "Pair this device to share telemetry.");
+        else if (sharing is null) SetSharingStatus("Paused", $"Paired as {pairing.UserName} · sharing paused");
     }
 
     private void AddressChanged(object sender, TextChangedEventArgs e)
@@ -193,7 +205,7 @@ public partial class FleetLinkWindow : Window
         Status.Text = "";
         stopReason = "paused";
         Share.Content = "Pause sharing";
-        SharingStatus.Text = "Waiting for local telemetry…";
+        SetSharingStatus("Waiting", "Waiting for local telemetry…");
         ShareStatus? lastState = null;
         var progress = new Progress<ShareStatus>(state =>
         {
@@ -207,23 +219,26 @@ public partial class FleetLinkWindow : Window
                 Status.Text = "Pairing revoked. Find the server to pair again.";
                 return;
             }
-            SharingStatus.Text = state switch
+            var (summary, details) = state switch
             {
-                ShareStatus.WaitingForTelemetry => "Waiting for local telemetry…",
-                ShareStatus.Connecting => "Connecting to FleetLink…",
-                ShareStatus.Sharing => "Sharing telemetry",
-                ShareStatus.AnotherSource => "Another app is sharing for this member. Waiting to retry…",
-                ShareStatus.Disabled => "The server has disabled frame sharing.",
-                _ => "FleetLink connection interrupted. Retrying…"
+                ShareStatus.WaitingForTelemetry => ("Waiting", "Waiting for local telemetry…"),
+                ShareStatus.Connecting => ("Connecting", "Connecting to FleetLink…"),
+                ShareStatus.Sharing => ("Sharing", "Sending telemetry to FleetLink"),
+                ShareStatus.AnotherSource => ("Source busy", "Another app is sharing for this member. Waiting to retry…"),
+                ShareStatus.Disabled => ("Server disabled", "The server has disabled frame sharing."),
+                _ => ("Retrying", "FleetLink connection interrupted. Retrying…")
             };
+            SetSharingStatus(summary, details);
         });
 
         shareTask = Task.Run(() => plugin.ShareAsync(source(cancellation.Token), progress, () => stopReason, cancellation.Token));
+        Exception? failure = null;
         try { await shareTask; }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error)
         {
-            Status.Text = $"Could not share telemetry. {error.GetBaseException().Message}";
+            failure = error.GetBaseException();
+            Status.Text = $"Could not share telemetry. {failure.Message}";
         }
         finally
         {
@@ -231,10 +246,9 @@ public partial class FleetLinkWindow : Window
             sharing = null;
             cancellation.Dispose();
             Share.Content = "Start sharing";
-            if (pairing is not null)
-                SharingStatus.Text = lastState == ShareStatus.Disabled
-                    ? "Paired · sharing disabled by the server"
-                    : $"Paired as {pairing.UserName} · sharing paused";
+            if (failure is not null) SetSharingStatus("Stopped", Status.Text);
+            else if (lastState == ShareStatus.Disabled) SetSharingStatus("Server disabled", "The server has disabled frame sharing.");
+            else Display();
         }
     }
 
@@ -246,7 +260,7 @@ public partial class FleetLinkWindow : Window
         try { await shareTask; }
         catch (Exception) { /* The sharing handler reports failures. */ }
         Display();
-        if (pairing is not null) SharingStatus.Text = $"Paired as {pairing.UserName} · sharing paused";
+        if (pairing is not null) SetSharingStatus("Paused", $"Paired as {pairing.UserName} · sharing paused");
     }
 
     private async void InstallUpdate(object sender, RoutedEventArgs e) => await RunAsync(async () =>
