@@ -33,6 +33,13 @@ public interface IFleetTelemetryPlugin
         Func<string> stopReason, CancellationToken cancellationToken);
 }
 
+public interface IFleetArrivalTelemetryPlugin
+{
+    Task ShareFleetWithArrivalsAsync(string fleetId, IAsyncEnumerable<ReadOnlyMemory<byte>> frames,
+        Func<DateTimeOffset?> readArrival, IProgress<ShareStatus> progress, Func<string> stopReason,
+        CancellationToken cancellationToken);
+}
+
 public sealed record DiscoverableFleet(string Id, string Name)
 {
     public string? Membership { get; init; }

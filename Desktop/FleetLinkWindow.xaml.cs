@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
+using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Controls;
 using FleetLink.Contracts;
@@ -29,6 +30,7 @@ public partial class FleetLinkWindow : Window
     private ServiceIdentity? service;
     private CancellationTokenSource? sharing;
     private Task? shareTask;
+    private ChannelWriter<DateTimeOffset>? fleetArrivals;
     private Task? operation;
     private PluginUpdate? update;
     private bool stopped;
@@ -240,6 +242,11 @@ public partial class FleetLinkWindow : Window
         await StartSharingAsync(PreferredSharingFleet);
     }
 
+    public void ReportQuantumArrival(DateTimeOffset arrival)
+    {
+        if (sharing?.IsCancellationRequested == false) fleetArrivals?.TryWrite(arrival);
+    }
+
     private async Task StartSharingAsync(DiscoverableFleet? fleet)
     {
         if (sharing is not null || stopped || pairing is null || Enabled.IsChecked != true) return;
@@ -281,9 +288,16 @@ public partial class FleetLinkWindow : Window
             SetSharingStatus(details);
         });
 
+        var arrivals = fleet is not null && plugin is IFleetArrivalTelemetryPlugin
+            ? Channel.CreateBounded<DateTimeOffset>(new BoundedChannelOptions(4) { FullMode = BoundedChannelFullMode.DropOldest })
+            : null;
+        fleetArrivals = arrivals?.Writer;
         shareTask = Task.Run(() => fleet is null
             ? plugin.ShareAsync(source(cancellation.Token), progress, () => stopReason, cancellation.Token)
-            : ((IFleetTelemetryPlugin)plugin).ShareFleetAsync(fleet.Id, source(cancellation.Token), progress, () => stopReason, cancellation.Token));
+            : arrivals is not null && plugin is IFleetArrivalTelemetryPlugin arrivalPlugin
+                ? arrivalPlugin.ShareFleetWithArrivalsAsync(fleet.Id, source(cancellation.Token),
+                    () => arrivals.Reader.TryRead(out var at) ? at : null, progress, () => stopReason, cancellation.Token)
+                : ((IFleetTelemetryPlugin)plugin).ShareFleetAsync(fleet.Id, source(cancellation.Token), progress, () => stopReason, cancellation.Token));
         Exception? failure = null;
         try { await shareTask; }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -294,6 +308,7 @@ public partial class FleetLinkWindow : Window
         }
         finally
         {
+            fleetArrivals = null;
             shareTask = null;
             sharing = null;
             activeFleetId = null;

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -11,7 +12,7 @@ public enum ForwardingState { WaitingForTelemetry, Connecting, Sharing, AnotherS
 public sealed class TelemetryForwarder(PairingClient client)
 {
     public async Task RunAsync(PairedMember member, IAsyncEnumerable<TelemetryStreamResponse> input,
-        IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, string? fleetId = null)
+        IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, string? fleetId = null, Func<DateTimeOffset?>? readArrival = null)
     {
         using var capture = CancellationTokenSource.CreateLinkedTokenSource(token);
         var frames = new LatestFrames();
@@ -60,7 +61,7 @@ public sealed class TelemetryForwarder(PairingClient client)
                     }
 
                     status.Report(ForwardingState.Connecting);
-                    var result = await ShareAsync(member.Token, settings, frames, status, stopReason, token, fleetId is not null).ConfigureAwait(false);
+                    var result = await ShareAsync(member.Token, settings, frames, status, stopReason, token, fleetId is not null, fleetId is not null ? readArrival : null).ConfigureAwait(false);
                     if (result is ForwardingState.Revoked or ForwardingState.FleetEnded)
                     {
                         status.Report(result.Value);
@@ -103,7 +104,7 @@ public sealed class TelemetryForwarder(PairingClient client)
     }
 
     private static async Task<ForwardingState?> ShareAsync(string credential, TelemetrySettings settings,
-        LatestFrames frames, IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, bool fleetOnly)
+        LatestFrames frames, IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, bool fleetOnly, Func<DateTimeOffset?>? readArrival)
     {
         using var socket = new ClientWebSocket();
         socket.Options.CollectHttpResponseDetails = true;
@@ -198,6 +199,14 @@ public sealed class TelemetryForwarder(PairingClient client)
                             lastActivityAt = Environment.TickCount64;
                         }
                     }
+                }
+
+                if (previous is not null && sent.Count < settings.MaxMessagesPerSecond && readArrival?.Invoke() is { } arrival &&
+                    settings.SendQuantumArrivals && DateTimeOffset.UtcNow - arrival <= TimeSpan.FromSeconds(10))
+                {
+                    string timestamp = arrival.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+                    await Send(JsonSerializer.Serialize(new { type = "log", lines = new[] { $"<{timestamp}> [Notice] <Quantum Drive Arrived>" } }), token)
+                        .ConfigureAwait(false);
                 }
 
                 await timer.WaitForNextTickAsync(token).ConfigureAwait(false);

@@ -4,7 +4,7 @@ using FleetLink.Core.Wire;
 
 namespace FleetLink.Core;
 
-public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin
+public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin, IFleetArrivalTelemetryPlugin
 {
     private readonly PairingStore store = new(credentialFile);
     private readonly PairingClient client = new();
@@ -55,14 +55,20 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, I
         IProgress<ShareStatus> progress, Func<string> stopReason, CancellationToken cancellationToken) =>
         ShareAsync(fleetId, frames, progress, stopReason, cancellationToken);
 
+    public Task ShareFleetWithArrivalsAsync(string fleetId, IAsyncEnumerable<ReadOnlyMemory<byte>> frames,
+        Func<DateTimeOffset?> readArrival, IProgress<ShareStatus> progress, Func<string> stopReason,
+        CancellationToken cancellationToken) =>
+        ShareAsync(fleetId, frames, progress, stopReason, cancellationToken, readArrival);
+
     private async Task ShareAsync(string? fleetId, IAsyncEnumerable<ReadOnlyMemory<byte>> frames,
-        IProgress<ShareStatus> progress, Func<string> stopReason, CancellationToken cancellationToken)
+        IProgress<ShareStatus> progress, Func<string> stopReason, CancellationToken cancellationToken,
+        Func<DateTimeOffset?>? readArrival = null)
     {
         if (member is not { } paired) throw new InvalidOperationException("Pair this device before sharing.");
         var forwarder = new TelemetryForwarder(client);
         var bridge = new StatusBridge(progress);
         await forwarder.RunAsync(paired, ParseFrames(frames, cancellationToken),
-            bridge, stopReason, cancellationToken, fleetId).ConfigureAwait(false);
+            bridge, stopReason, cancellationToken, fleetId, readArrival).ConfigureAwait(false);
         if (bridge.Revoked)
         {
             store.Clear();
