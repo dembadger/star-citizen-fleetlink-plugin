@@ -43,18 +43,6 @@
              <StackPanel>
                <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
                <TextBlock Text="{Binding MembershipLabel}"/>
-               <Button Content="Share with this fleet" Click="ShareWithFleet" HorizontalAlignment="Left" Margin="0,3,0,0">
-                 <Button.Style>
-                   <Style TargetType="Button">
-                     <Setter Property="Visibility" Value="Collapsed"/>
-                     <Style.Triggers>
-                       <DataTrigger Binding="{Binding CanShareFleet}" Value="True">
-                         <Setter Property="Visibility" Value="Visible"/>
-                       </DataTrigger>
-                     </Style.Triggers>
-                   </Style>
-                 </Button.Style>
-               </Button>
              </StackPanel>
            </DockPanel>
          </DataTemplate>
