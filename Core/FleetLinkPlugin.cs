@@ -4,7 +4,7 @@ using FleetLink.Core.Wire;
 
 namespace FleetLink.Core;
 
-public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin
+public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin
 {
     private readonly PairingStore store = new(credentialFile);
     private readonly PairingClient client = new();
@@ -48,14 +48,21 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin
         member = null;
     }
 
-    public async Task ShareAsync(IAsyncEnumerable<ReadOnlyMemory<byte>> frames, IProgress<ShareStatus> progress,
-        Func<string> stopReason, CancellationToken cancellationToken)
+    public Task ShareAsync(IAsyncEnumerable<ReadOnlyMemory<byte>> frames, IProgress<ShareStatus> progress,
+        Func<string> stopReason, CancellationToken cancellationToken) => ShareAsync(null, frames, progress, stopReason, cancellationToken);
+
+    public Task ShareFleetAsync(string fleetId, IAsyncEnumerable<ReadOnlyMemory<byte>> frames,
+        IProgress<ShareStatus> progress, Func<string> stopReason, CancellationToken cancellationToken) =>
+        ShareAsync(fleetId, frames, progress, stopReason, cancellationToken);
+
+    private async Task ShareAsync(string? fleetId, IAsyncEnumerable<ReadOnlyMemory<byte>> frames,
+        IProgress<ShareStatus> progress, Func<string> stopReason, CancellationToken cancellationToken)
     {
         if (member is not { } paired) throw new InvalidOperationException("Pair this device before sharing.");
         var forwarder = new TelemetryForwarder(client);
         var bridge = new StatusBridge(progress);
         await forwarder.RunAsync(paired, ParseFrames(frames, cancellationToken),
-            bridge, stopReason, cancellationToken).ConfigureAwait(false);
+            bridge, stopReason, cancellationToken, fleetId).ConfigureAwait(false);
         if (bridge.Revoked)
         {
             store.Clear();
@@ -63,6 +70,13 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin
             progress.Report(ShareStatus.Revoked);
         }
     }
+
+    public IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken) =>
+        client.WatchFleetsAsync(member ?? throw new InvalidOperationException("Pair this device to discover fleets."), cancellationToken);
+
+    public Task<string> ChangeFleetMembershipAsync(string fleetId, bool leave, CancellationToken cancellationToken) =>
+        client.ChangeFleetMembershipAsync(member ?? throw new InvalidOperationException("Pair this device to join fleets."),
+            fleetId, leave, cancellationToken);
 
     public void Dispose() => client.Dispose();
 
@@ -96,6 +110,7 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin
                 ForwardingState.AnotherSource => ShareStatus.AnotherSource,
                 ForwardingState.Retrying => ShareStatus.Retrying,
                 ForwardingState.Disabled => ShareStatus.Disabled,
+                ForwardingState.FleetEnded => ShareStatus.FleetEnded,
                 _ => throw new ArgumentOutOfRangeException(nameof(value))
             });
         }

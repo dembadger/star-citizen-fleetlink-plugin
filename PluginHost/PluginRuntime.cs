@@ -24,6 +24,7 @@ public sealed class PluginRuntime : IDisposable
     private readonly string bundled;
     private readonly Version bundledVersion;
     private bool opened;
+    private PluginLoadContext? activeContext;
 
     public Version ActiveVersion { get; private set; }
     public bool UsingBundledFallback { get; private set; }
@@ -138,7 +139,12 @@ public sealed class PluginRuntime : IDisposable
         }
     }
 
-    public void Dispose() => http.Dispose();
+    public void Dispose()
+    {
+        http.Dispose();
+        activeContext?.Unload();
+        activeContext = null;
+    }
 
     private static bool TryVersion(string text, out Version version)
     {
@@ -170,7 +176,7 @@ public sealed class PluginRuntime : IDisposable
             throw new InvalidDataException("FleetLink update is missing the plugin assembly.");
     }
 
-    private static IFleetLinkPlugin Load(string directory, string credentialFile)
+    private IFleetLinkPlugin Load(string directory, string credentialFile)
     {
         var path = Path.Combine(directory, EntryAssembly);
         var context = new PluginLoadContext(path);
@@ -178,7 +184,10 @@ public sealed class PluginRuntime : IDisposable
         {
             var assembly = context.LoadFromAssemblyPath(path);
             var entry = assembly.GetType(EntryType, throwOnError: true)!;
-            return (IFleetLinkPlugin)Activator.CreateInstance(entry, credentialFile)!;
+            var plugin = (IFleetLinkPlugin)Activator.CreateInstance(entry, credentialFile)!;
+            // Keep the context alive for dependencies loaded after the plugin opens.
+            activeContext = context;
+            return plugin;
         }
         catch
         {
