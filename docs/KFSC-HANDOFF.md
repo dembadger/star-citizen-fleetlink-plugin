@@ -84,6 +84,16 @@ Both Windows apps will use one shared input library for file discovery, tailing,
 - Enforce the audience on the server. Only admitted members of that fleet can receive its telemetry. Leaving, removal, loss of access, or the fleet ending stops the fleet stream. Keep the member's org-wide choice independent. Fleet-only telemetry must never fall back to the org board.
 - Test with two live fleets and three viewers: a member of the sharing fleet, a member of the other fleet, and a viewer on the org Live board. Only the first should receive fleet-only telemetry, and access should end immediately on removal or fleet closure.
 
+## Future feature: granular sharing permissions and fleet requirements
+
+Let members choose which categories of telemetry to share by default for each audience. Categories could include location, ship state, player vitals, and selected Game.log events. Keep wallet reporting separately opt-in for the org.
+
+Let commanders specify which categories their fleet requires and which are optional. Before a join request, compare those requirements with the member's baseline choices. Show the exact differences and who would receive the data. Let the member explicitly grant a fleet-specific exception, keep their choices and decline, or ask the commander to relax a requirement. Never broaden sharing automatically. Explain when an unmet requirement prevents joining.
+
+Show the effective permissions while sharing, and notify the member when fleet requirements change. Any additional sharing requires fresh consent. Leaving or ending the fleet removes its exceptions and leaves the member's baseline choices intact. Enforce the effective permissions on the server for each audience.
+
+**Acceptance test:** With location disabled in a member's baseline, request to join a fleet that requires location. Verify the mismatch appears before any location is shared. Grant location for that fleet, confirm the org and other fleets cannot see it, then leave and confirm the exception is cleared.
+
 ## Future feature: fleet roles and join requests
 
 Let a commander publish the roles their fleet needs and set how many positions
