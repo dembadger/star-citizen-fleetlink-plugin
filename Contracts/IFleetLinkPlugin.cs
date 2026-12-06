@@ -17,6 +17,16 @@ public sealed record ServiceIdentity(string Address, string Name, string ApiHost
 public sealed record PairingIdentity(string UserName, ServiceIdentity Service);
 public enum ShareStatus { WaitingForTelemetry, Connecting, Sharing, AnotherSource, Retrying, Disabled, Revoked, FleetEnded }
 
+public interface IGameLogSettingsPlugin
+{
+    void SetGameLogFolder(string? folder);
+}
+
+public interface IWalletSharingPlugin
+{
+    void SetWalletSharing(bool enabled);
+}
+
 public interface IFleetDiscoveryPlugin
 {
     IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken);

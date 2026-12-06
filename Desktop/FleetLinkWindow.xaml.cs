@@ -16,6 +16,7 @@ public partial class FleetLinkWindow : Window
     private readonly IFleetLinkPlugin plugin;
     private readonly string disabledPath;
     private readonly string fleetAlertsPath;
+    private readonly string walletPath;
     private CancellationTokenSource? discoveryCancellation;
     private Task? discoveryTask;
     public event Action<string>? FleetsAvailable;
@@ -64,7 +65,7 @@ public partial class FleetLinkWindow : Window
     }
 
     public FleetLinkWindow(string settingsDirectory, string deviceLabel,
-        Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source, bool embedded)
+        Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source, bool embedded, string? gameLogFolder = null)
     {
         InitializeComponent();
         label = deviceLabel;
@@ -73,8 +74,13 @@ public partial class FleetLinkWindow : Window
         disabledPath = Path.Combine(settingsDirectory, "disabled");
         fleetAlertsPath = Path.Combine(settingsDirectory, "fleet-alerts");
         FleetAlerts.IsChecked = File.Exists(fleetAlertsPath);
-        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 3, 0));
+        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 4, 0));
         plugin = runtime.Open(Path.Combine(settingsDirectory, "pair.dat"));
+        if (plugin is IGameLogSettingsPlugin logs) logs.SetGameLogFolder(gameLogFolder ?? Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCMOBIGLAS_GAME_LOG")));
+        walletPath = Path.Combine(settingsDirectory, "share-wallet");
+        ShareWallet.IsChecked = File.Exists(walletPath);
+        ShareWallet.Visibility = plugin is IWalletSharingPlugin ? Visibility.Visible : Visibility.Collapsed;
+        if (plugin is IWalletSharingPlugin wallet) wallet.SetWalletSharing(ShareWallet.IsChecked == true);
         Enabled.IsChecked = !File.Exists(disabledPath);
         try { pairing = plugin.LoadPairing(); }
         catch (Exception error) { Status.Text = error.Message; }
@@ -380,6 +386,27 @@ public partial class FleetLinkWindow : Window
         await PauseAsync("switching telemetry audience");
         var fleet = AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId && entry.CanShareFleet);
         if (fleet is not null) await StartSharingAsync(fleet);
+    }
+
+    private void ToggleWalletSharing(object sender, RoutedEventArgs e)
+    {
+        if (plugin is not IWalletSharingPlugin wallet) return;
+        if (ShareWallet.IsChecked != true) wallet.SetWalletSharing(false);
+        try
+        {
+            if (ShareWallet.IsChecked == true)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(walletPath)!);
+                File.WriteAllText(walletPath, "");
+                wallet.SetWalletSharing(true);
+            }
+            else File.Delete(walletPath);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = error.Message;
+            ShareWallet.IsChecked = false;
+        }
     }
 
     private async void ToggleFleetAlerts(object sender, RoutedEventArgs e) => await RunAsync(async () =>

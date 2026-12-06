@@ -6,6 +6,8 @@ public sealed record TelemetrySettings(Uri Url, int Protocol, bool Compress, boo
     int SendIntervalMs, int SameIntervalMs, int SpawnGraceMs, int ReconnectMaxMs, int MaxMessageBytes,
     int MaxMessagesPerSecond)
 {
+    public bool SendFilteredGameLog { get; init; }
+    public bool SendWallet { get; init; }
     public bool SendQuantumArrivals { get; init; }
 }
 
@@ -42,7 +44,12 @@ public sealed partial class PairingClient
                 throw new InvalidDataException("Invalid frame filter.")).ToArray(),
             Positive(timing, "sendIntervalMs"), Positive(timing, "sameIntervalMs"),
             Positive(timing, "spawnGraceMs"), Positive(timing, "reconnectMaxMs"),
-            Positive(limits, "maxMessageBytes"), Positive(limits, "maxMessagesPerSecond")) { SendQuantumArrivals = sendArrivals };
+            Positive(limits, "maxMessageBytes"), Positive(limits, "maxMessagesPerSecond")) {
+            SendQuantumArrivals = sendArrivals,
+            SendFilteredGameLog = sendArrivals,
+            SendWallet = streams.TryGetProperty("wallet", out var wallet) && wallet.ValueKind == JsonValueKind.Object &&
+                wallet.TryGetProperty("send", out var sendWallet) && sendWallet.ValueKind == JsonValueKind.True
+        };
     }
 
     private static int Positive(JsonElement parent, string key)

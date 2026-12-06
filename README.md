@@ -14,6 +14,10 @@ The shared Windows plugin for the [MobiGlass companion](https://github.com/demba
 
 The companion passes frames from its existing local telemetry subscriber. The standalone opens the loopback gRPC stream itself. The hosts pin this repository as a Git submodule for their bundled builds. The plugin handles the server connection in both.
 
+## Integrate FleetLink into your app
+
+The [host integration guide](docs/HOST-INTEGRATION.md) covers bundling, protobuf input, pairing, the sharing lifecycle and optional capabilities. It includes a C# example for apps with their own UI.
+
 ## Windows development and releases
 
 Use .NET 10. Close the game and simulator before running `dotnet run --project Checks -c Release`. The checks bind local gRPC on port 2942 and use a separate loopback WebSocket endpoint.
@@ -24,7 +28,7 @@ The shared Windows workflow tests the code and packages `FleetLink-plugin-abi2.z
 
 The shared encoder always strips force feedback, turret data and the player’s aUEC balance. It also applies the server’s frame exclusions from the FleetLink manifest. This matches the current [KFSC Windows agent frame codec](https://github.com/ShinglyGS/kfsc/blob/main/apps/agent-windows/src/Agent.Core/FrameCodec.cs). The loopback forwarding check verifies the balance exclusion and an additional server-requested exclusion.
 
-The current plugin sends telemetry frames. Optional Game.log forwarding will follow the versioned [KFSC privacy filter](https://github.com/ShinglyGS/kfsc/blob/main/apps/agent-windows/src/Agent.Core/LogFilter.cs) and its test vectors. The shared local log reader will supply typed events, and the plugin will send only their permitted canonical form.
+Fleet discovery builds can forward canonical quantum arrivals to an active fleet. The local 0.4.0 parity build adds broader live Game.log filtering and a separate, opt-in org wallet report.
 
 ## KFSC roadmap
 

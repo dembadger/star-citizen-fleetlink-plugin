@@ -2,9 +2,10 @@
   <PropertyGroup>
     <AssemblyName>FleetLink.Core</AssemblyName>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Checks" />
     <ProjectReference Include="../Contracts/Contracts.csproj" PrivateAssets="All" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <PackageReference Include="Google.Protobuf" Version="3.36.2" />
