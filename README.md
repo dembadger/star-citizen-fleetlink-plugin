@@ -20,7 +20,7 @@ The [host integration guide](docs/HOST-INTEGRATION.md) covers bundling, protobuf
 
 ## Windows development and releases
 
-Use .NET 10. Close the game and simulator before running `dotnet run --project Checks -c Release`. The checks bind local gRPC on port 2942 and use a separate loopback WebSocket endpoint.
+Use .NET 10. Run `dotnet run --project Checks -c Release`. The checks use separate ephemeral loopback ports for gRPC and WebSocket so the game or simulator can stay open.
 
 The shared Windows workflow tests the code and packages `FleetLink-plugin-abi2.zip`. When releasing, keep the core version and release tag aligned, and provide release notes that describe the changes. A stable tag such as `v0.2.1` publishes the update ZIP after Windows checks pass. The apps look for a newer compatible asset on startup and every four hours. The user chooses **Install plugin update**, and a restart activates it. The loader checks the release digest before staging and falls back to the bundled plugin if an installed version cannot load.
 

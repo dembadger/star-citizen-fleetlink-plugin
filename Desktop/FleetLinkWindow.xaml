@@ -49,6 +49,14 @@
        </ItemsControl.ItemTemplate>
      </ItemsControl>
      <Separator Margin="0,12,0,6"/>
+     <StackPanel x:Name="GameLogControls" Margin="0,6,0,4">
+      <TextBlock Text="Game.log source" FontWeight="SemiBold"/>
+      <TextBlock x:Name="GameLogPath" TextWrapping="Wrap" Margin="0,4"/>
+      <StackPanel Orientation="Horizontal">
+       <Button Content="Choose Game.log…" Click="ChooseGameLog" Padding="10,4" Margin="0,0,6,0"/>
+       <Button Content="Use default" Click="ResetGameLog" Padding="10,4"/>
+      </StackPanel>
+     </StackPanel>
      <CheckBox x:Name="ShareWallet" Content="Share aUEC with the org" Click="ToggleWalletSharing" Margin="0,6,0,4"/>
      <TextBlock Text="Sharing continues with this window closed." TextWrapping="Wrap" Margin="0,6,0,0"/>
      <TextBlock x:Name="SharingStatus" TextWrapping="Wrap" Margin="0,6"/>

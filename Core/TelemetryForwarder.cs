@@ -81,7 +81,7 @@ public sealed class TelemetryForwarder(PairingClient client)
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
                 catch (Exception error) when (error is HttpRequestException or WebSocketException or
-                    TaskCanceledException or InvalidDataException or JsonException or TimeoutException)
+                    OperationCanceledException or InvalidDataException or JsonException or TimeoutException)
                 {
                     status.Report(ForwardingState.Retrying);
                 }

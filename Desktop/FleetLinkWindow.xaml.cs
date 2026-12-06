@@ -17,6 +17,8 @@ public partial class FleetLinkWindow : Window
     private readonly string disabledPath;
     private readonly string fleetAlertsPath;
     private readonly string walletPath;
+    private readonly string gameLogPathSetting;
+    private readonly string? defaultGameLogFolder;
     private CancellationTokenSource? discoveryCancellation;
     private Task? discoveryTask;
     public event Action<string>? FleetsAvailable;
@@ -40,6 +42,8 @@ public partial class FleetLinkWindow : Window
     private string? autoShareFleetId;
     private string? activeFleetId;
     private string? preferredFleetId;
+    private bool awaitingAudience;
+    private bool switchingAudience;
 
     public event Action? UpdateAvailable;
     public event Action? SharingStatusChanged;
@@ -74,9 +78,14 @@ public partial class FleetLinkWindow : Window
         disabledPath = Path.Combine(settingsDirectory, "disabled");
         fleetAlertsPath = Path.Combine(settingsDirectory, "fleet-alerts");
         FleetAlerts.IsChecked = File.Exists(fleetAlertsPath);
-        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 4, 0));
+        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 4, 1));
         plugin = runtime.Open(Path.Combine(settingsDirectory, "pair.dat"));
-        if (plugin is IGameLogSettingsPlugin logs) logs.SetGameLogFolder(gameLogFolder ?? Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCMOBIGLAS_GAME_LOG")));
+        gameLogPathSetting = Path.Combine(settingsDirectory, "game-log-path");
+        defaultGameLogFolder = gameLogFolder ?? Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCMOBIGLAS_GAME_LOG"));
+        GameLogControls.Visibility = plugin is IGameLogSettingsPlugin ? Visibility.Visible : Visibility.Collapsed;
+        try { ApplyGameLog(File.Exists(gameLogPathSetting) ? File.ReadAllText(gameLogPathSetting) : null); }
+        catch (IOException) { ApplyGameLog(null); }
+        catch (UnauthorizedAccessException) { ApplyGameLog(null); }
         walletPath = Path.Combine(settingsDirectory, "share-wallet");
         ShareWallet.IsChecked = File.Exists(walletPath);
         ShareWallet.Visibility = plugin is IWalletSharingPlugin ? Visibility.Visible : Visibility.Collapsed;
@@ -244,8 +253,34 @@ public partial class FleetLinkWindow : Window
             return;
         }
 
-        autoShareFleetId = null;
-        await StartSharingAsync(PreferredSharingFleet);
+        if (awaitingAudience) return;
+        awaitingAudience = true;
+        DiscoverableFleet? fleet;
+        try
+        {
+            if (plugin is IFleetDiscoveryPlugin discovery)
+            {
+                await using var updates = discovery.WatchFleetsAsync(lifetime.Token).GetAsyncEnumerator();
+                if (!await updates.MoveNextAsync()) return;
+                var update = updates.Current;
+                ShowFleets(update);
+                if (update.State is not (FleetDiscoveryState.Available or FleetDiscoveryState.Unsupported))
+                {
+                    SetSharingStatus("Could not verify the sharing audience. Try again when FleetLink is reachable.");
+                    return;
+                }
+                if (PreferredSharingFleet is null && update.Fleets.Any(entry => entry.Membership is "pending"))
+                {
+                    SetSharingStatus("Sharing paused while awaiting fleet approval.");
+                    return;
+                }
+            }
+            fleet = PreferredSharingFleet;
+            autoShareFleetId = null;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+        finally { awaitingAudience = false; }
+        await StartSharingAsync(fleet);
     }
 
     public void ReportQuantumArrival(DateTimeOffset arrival)
@@ -364,6 +399,8 @@ public partial class FleetLinkWindow : Window
         try
         {
             var requesting = fleet.Membership == "none";
+            if (requesting && fleet.FleetTelemetryAvailable && activeFleetId is null)
+                await PauseAsync("paused");
             var state = await membership.ChangeFleetMembershipAsync(fleet.Id, !requesting, lifetime.Token);
             if (requesting && fleet.FleetTelemetryAvailable && state is "pending" or "joined")
                 autoShareFleetId = fleet.Id;
@@ -382,11 +419,52 @@ public partial class FleetLinkWindow : Window
 
     private async Task SwitchToFleetAsync(string fleetId)
     {
-        if (activeFleetId == fleetId) return;
-        await PauseAsync("switching telemetry audience");
+        if (switchingAudience || activeFleetId == fleetId) return;
+        switchingAudience = true;
+        try { await PauseAsync("paused"); }
+        finally { switchingAudience = false; }
         var fleet = AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId && entry.CanShareFleet);
         if (fleet is not null) await StartSharingAsync(fleet);
     }
+
+    private void ApplyGameLog(string? file)
+    {
+        if (plugin is not IGameLogSettingsPlugin logs) return;
+        logs.SetGameLogFolder(file is null ? defaultGameLogFolder : Path.GetDirectoryName(file));
+        GameLogPath.Text = file ?? (defaultGameLogFolder is null ? "Detect Star Citizen automatically"
+            : Path.Combine(defaultGameLogFolder, "Game.log"));
+    }
+
+    private async void ChooseGameLog(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select the game or simulator Game.log",
+            Filter = "Game.log|Game.log",
+            FileName = "Game.log",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        if (!string.Equals(Path.GetFileName(dialog.FileName), "Game.log", StringComparison.OrdinalIgnoreCase))
+        {
+            Status.Text = "Select a file named Game.log.";
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            await PauseAsync("paused");
+            Directory.CreateDirectory(Path.GetDirectoryName(gameLogPathSetting)!);
+            File.WriteAllText(gameLogPathSetting, dialog.FileName);
+            ApplyGameLog(dialog.FileName);
+        });
+    }
+
+    private async void ResetGameLog(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        await PauseAsync("paused");
+        File.Delete(gameLogPathSetting);
+        ApplyGameLog(null);
+    });
 
     private void ToggleWalletSharing(object sender, RoutedEventArgs e)
     {
@@ -495,9 +573,15 @@ public partial class FleetLinkWindow : Window
         };
         FleetListChanged?.Invoke();
 
+        if (update.State != FleetDiscoveryState.Available) return;
         if (activeFleetId is { } active && !AvailableFleets.Any(fleet => fleet.Id == active && fleet.CanShareFleet))
-            _ = PauseAsync("fleet access ended");
-        if (autoShareFleetId is not { } pending) return;
+            _ = PauseAsync("paused");
+        if (autoShareFleetId is not { } pending)
+        {
+            if (activeFleetId is null && sharing is not null && PreferredSharingFleet is { } approved)
+                _ = SwitchToFleetAsync(approved.Id);
+            return;
+        }
         var target = AvailableFleets.FirstOrDefault(fleet => fleet.Id == pending);
         if (target?.CanShareFleet == true)
         {
