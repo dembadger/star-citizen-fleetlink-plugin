@@ -43,15 +43,17 @@ public sealed partial class PairingClient
     {
         FleetDiscoverySettings? settings = null;
         int failureDelay = 5000;
+        long refreshManifestAt = 0;
         while (!token.IsCancellationRequested)
         {
             FleetDiscoveryUpdate update;
             try
             {
-                if (settings is null)
+                if (settings is null || Environment.TickCount64 >= refreshManifestAt)
                 {
                     var fresh = await DiscoverAsync(member.Service.Server.AbsoluteUri, token).ConfigureAwait(false);
-                    if (SameOrigin(member.Service.Api, fresh.Api)) settings = fresh.FleetDiscovery;
+                    settings = SameOrigin(member.Service.Api, fresh.Api) ? fresh.FleetDiscovery : null;
+                    refreshManifestAt = Environment.TickCount64 + 30_000;
                 }
 
                 update = settings is null

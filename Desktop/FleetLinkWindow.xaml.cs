@@ -89,7 +89,7 @@ public partial class FleetLinkWindow : Window
         disabledPath = Path.Combine(settingsDirectory, "disabled");
         fleetAlertsPath = Path.Combine(settingsDirectory, "fleet-alerts");
         FleetAlerts.IsChecked = File.Exists(fleetAlertsPath);
-        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 5, 0));
+        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 5, 1));
         plugin = runtime.Open(Path.Combine(settingsDirectory, "pair.dat"));
         gameLogPathSetting = Path.Combine(settingsDirectory, "game-log-path");
         defaultGameLogFolder = gameLogFolder ?? Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCMOBIGLAS_GAME_LOG"));
@@ -549,7 +549,6 @@ public partial class FleetLinkWindow : Window
         // Start after StartFleetWatch has installed the task and cancellation source.
         await Task.Yield();
         var seen = new HashSet<string>();
-        CheckFleets.IsEnabled = false;
         try
         {
             await foreach (var update in discovery.WatchFleetsAsync(cancellation.Token))
@@ -571,7 +570,6 @@ public partial class FleetLinkWindow : Window
             discoveryCancellation = null;
             discoveryTask = null;
             cancellation.Dispose();
-            CheckFleets.IsEnabled = true;
         }
     }
 
@@ -589,7 +587,7 @@ public partial class FleetLinkWindow : Window
     private void ShowFleets(FleetDiscoveryUpdate update)
     {
         AvailableFleets = update.Fleets;
-        Share.Content = SharingButtonText;
+        RefreshSharingStatus();
         Fleets.ItemsSource = AvailableFleets;
         FleetStatus.Text = update.State switch
         {
