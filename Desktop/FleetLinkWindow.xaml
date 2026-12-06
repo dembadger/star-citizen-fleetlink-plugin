@@ -57,6 +57,8 @@
        <Button Content="Use default" Click="ResetGameLog" Padding="10,4"/>
       </StackPanel>
      </StackPanel>
+     <CheckBox x:Name="ShareOrg" Content="Share telemetry with the org" Click="ToggleOrgSharing"
+               Margin="0,6,0,4"/>
      <CheckBox x:Name="ShareWallet" Content="Share aUEC with the org" Click="ToggleWalletSharing" Margin="0,6,0,4"/>
      <TextBlock Text="Sharing continues with this window closed." TextWrapping="Wrap" Margin="0,6,0,0"/>
      <TextBlock x:Name="SharingStatus" TextWrapping="Wrap" Margin="0,6"/>

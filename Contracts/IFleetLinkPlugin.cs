@@ -54,6 +54,7 @@ public sealed record DiscoverableFleet(string Id, string Name)
 {
     public string? Membership { get; init; }
     public bool FleetTelemetryAvailable { get; init; }
+    public bool ConcurrentOrgSharing { get; init; }
     public bool CanShareFleet => FleetTelemetryAvailable && Membership == "joined";
 
     public string? MembershipLabel => Membership switch

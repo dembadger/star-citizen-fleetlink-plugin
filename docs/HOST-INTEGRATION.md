@@ -71,7 +71,7 @@ Check the loaded plugin with C# interface patterns such as `plugin is IFleetDisc
 |---|---|
 | `IFleetDiscoveryPlugin` | Watch fleet availability with a separate cancellation token so discovery can continue while sharing is paused. |
 | `IFleetMembershipPlugin` | Request to join or leave using the fleet ID and show the approval state. |
-| `IFleetTelemetryPlugin` | Start fleet-only sharing once `CanShareFleet` is true. Stop and await org sharing before switching to a fleet. |
+| `IFleetTelemetryPlugin` | Start fleet-only sharing once `CanShareFleet` is true. If the fleet advertises `ConcurrentOrgSharing`, the same paired device can run an explicit org share and a fleet share together. Keep the two tasks independently cancellable. On older servers, stop org sharing before starting fleet sharing. |
 | `IFleetArrivalTelemetryPlugin` | For builds that use the host callback, supply one pending UTC arrival timestamp per call or return null. |
 
 The local 0.4.0 parity build adds `IGameLogSettingsPlugin` for selecting a Game.log directory and `IWalletSharingPlugin` for explicit wallet opt-in. Keep wallet sharing off by default. Wallet reports are separate from normal frames and go to the org feed. Game.log forwarding uses the canonical privacy filter and follows the active sharing scope.
