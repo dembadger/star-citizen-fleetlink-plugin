@@ -51,14 +51,16 @@ internal static class ForwardingCheck
         });
 
         int attempts = 0;
-        app.MapGet("/stream", async context =>
+        app.MapGet("/{**streamPath}", async context =>
         {
             if (context.Request.Headers.Authorization != "Bearer test-token" || context.Request.Headers.ContainsKey("Origin"))
             {
                 context.Response.StatusCode = 403;
                 return;
             }
-            if (Interlocked.Increment(ref attempts) == 1)
+            int attempt = Interlocked.Increment(ref attempts);
+            Ensure(context.Request.Path == (attempt <= 2 ? "/fleet/alpha/agent" : "/stream"), "Wrong telemetry audience.");
+            if (attempt == 1)
             {
                 context.Response.StatusCode = 409;
                 return;
@@ -98,10 +100,12 @@ internal static class ForwardingCheck
                 service = new { name = "Fixture", api = "http://" + host },
                 pairing = new { url = $"http://{host}/pair", unpairUrl = $"http://{host}/unpair",
                     instructions = "Use a fixture code", code = new { length = 6, alphabet = "ABC234" } },
+                fleetDiscovery = new { url = $"http://{host}/fleets", protocol = 1, auth = "bearer", pollIntervalMs = 15000,
+                    membership = true, telemetryBaseUrl = $"ws://{host}/fleet/" },
                 telemetry = new
                 {
                     url = $"ws://{host}/stream", protocol = 2, auth = "bearer", compression = Array.Empty<string>(),
-                    streams = new { frames = new { send = true, strip = new[] { "actor.state.seat_name" } } },
+                    streams = new { frames = new { send = true, strip = new[] { "actor.state.seat_name" } }, log = new { send = true, filterVersion = 3 } },
                     timing = new { sendIntervalMs = 80, sameIntervalMs = 160, spawnGraceMs = 1600, reconnectMaxMs = 60 },
                     limits = new { maxMessageBytes = 65536, maxMessagesPerSecond = 40 }
                 }
@@ -118,7 +122,9 @@ internal static class ForwardingCheck
             var member = new PairedMember(service, "Tester", "test-token");
             var forwarder = new TelemetryForwarder(client);
             using var share = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-            var run = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(share.Token), new StatusQueue(states), () => "paused", share.Token);
+            var arrivals = Channel.CreateUnbounded<DateTimeOffset>();
+            var run = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(share.Token), new StatusQueue(states), () => "paused", share.Token,
+                "alpha", () => arrivals.Reader.TryRead(out var arrival) ? arrival : null);
 
             async Task WaitForState(ForwardingState expected)
             {
@@ -153,6 +159,12 @@ internal static class ForwardingCheck
             Ensure(first.GetProperty("vehicle").GetProperty("state").GetProperty("type").GetString() == "VEHICLE_TYPE_SPACESHIP",
                 "Vehicle enum did not use its proto name");
 
+            var arrivalTime = DateTimeOffset.UtcNow;
+            await arrivals.Writer.WriteAsync(arrivalTime, deadline.Token);
+            var arrivalMessage = await Message("log");
+            var line = arrivalMessage.GetProperty("lines").EnumerateArray().Single().GetString();
+            Ensure(line == $"<{arrivalTime.UtcDateTime:yyyy-MM-ddTHH:mm:ss.fffZ}> [Notice] <Quantum Drive Arrived>",
+                "The fleet must receive only the canonical arrival event.");
             await outgoing.Writer.WriteAsync(frame, deadline.Token);
             await Message("same");
             var injured = frame.Clone();

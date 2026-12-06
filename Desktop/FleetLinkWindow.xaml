@@ -17,10 +17,42 @@
      <Button Content="Pair this device" HorizontalAlignment="Left" Margin="0,8" Padding="12,4" Click="Pair"/>
     </StackPanel>
     <StackPanel x:Name="PairedControls" Visibility="Collapsed">
+     <Separator Margin="0,12,0,6"/>
+     <TextBlock Text="Live fleets" FontWeight="SemiBold"/>
+     <CheckBox x:Name="FleetAlerts" Content="Notify me when fleets become available" Margin="0,6,0,4"
+               Click="ToggleFleetAlerts"/>
+     <Button x:Name="CheckFleets" Content="Check for live fleets" HorizontalAlignment="Left" Padding="12,4"
+             Margin="0,4" Click="CheckLiveFleets"/>
+     <TextBlock x:Name="FleetStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+     <ItemsControl x:Name="Fleets">
+       <ItemsControl.ItemTemplate>
+         <DataTemplate>
+           <DockPanel Margin="0,4">
+             <Button DockPanel.Dock="Right" Content="{Binding MembershipAction}" Padding="8,3"
+                     Click="ChangeFleetMembership">
+               <Button.Style>
+                 <Style TargetType="Button">
+                   <Style.Triggers>
+                     <DataTrigger Binding="{Binding MembershipAction}" Value="{x:Null}">
+                       <Setter Property="Visibility" Value="Collapsed"/>
+                     </DataTrigger>
+                   </Style.Triggers>
+                 </Style>
+               </Button.Style>
+             </Button>
+             <StackPanel>
+               <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+               <TextBlock Text="{Binding MembershipLabel}"/>
+             </StackPanel>
+           </DockPanel>
+         </DataTemplate>
+       </ItemsControl.ItemTemplate>
+     </ItemsControl>
+     <Separator Margin="0,12,0,6"/>
      <TextBlock Text="Sharing continues with this window closed." TextWrapping="Wrap" Margin="0,6,0,0"/>
      <TextBlock x:Name="SharingStatus" TextWrapping="Wrap" Margin="0,6"/>
      <WrapPanel>
-      <Button x:Name="Share" Content="Start sharing" Margin="0,0,6,0" Padding="12,4" Click="ToggleShare"/>
+      <Button x:Name="Share" Content="Start org sharing" Margin="0,0,6,0" Padding="12,4" Click="ToggleShare"/>
       <Button Content="Unpair this device" Padding="12,4" Click="Unpair"/>
      </WrapPanel>
     </StackPanel>

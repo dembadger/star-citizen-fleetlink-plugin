@@ -4,7 +4,10 @@ namespace FleetLink.Core;
 
 public sealed record TelemetrySettings(Uri Url, int Protocol, bool Compress, bool SendFrames, string[] Strip,
     int SendIntervalMs, int SameIntervalMs, int SpawnGraceMs, int ReconnectMaxMs, int MaxMessageBytes,
-    int MaxMessagesPerSecond);
+    int MaxMessagesPerSecond)
+{
+    public bool SendQuantumArrivals { get; init; }
+}
 
 public sealed partial class PairingClient
 {
@@ -24,7 +27,13 @@ public sealed partial class PairingClient
 
         var timing = telemetry.GetProperty("timing");
         var limits = telemetry.GetProperty("limits");
-        var frames = telemetry.GetProperty("streams").GetProperty("frames");
+        var streams = telemetry.GetProperty("streams");
+        var frames = streams.GetProperty("frames");
+        // The arrival formatter implements the canonical log filter through version 3.
+        var sendArrivals = streams.TryGetProperty("log", out var log) && log.ValueKind == JsonValueKind.Object &&
+            log.TryGetProperty("send", out var send) && send.ValueKind == JsonValueKind.True &&
+            log.TryGetProperty("filterVersion", out var version) && version.ValueKind == JsonValueKind.Number &&
+            version.TryGetInt32(out int supported) && supported is > 0 and <= 3;
         return new TelemetrySettings(url, protocol,
             telemetry.TryGetProperty("compression", out var compression) &&
             compression.EnumerateArray().Any(entry => entry.GetString() == "permessage-deflate"),
@@ -33,7 +42,7 @@ public sealed partial class PairingClient
                 throw new InvalidDataException("Invalid frame filter.")).ToArray(),
             Positive(timing, "sendIntervalMs"), Positive(timing, "sameIntervalMs"),
             Positive(timing, "spawnGraceMs"), Positive(timing, "reconnectMaxMs"),
-            Positive(limits, "maxMessageBytes"), Positive(limits, "maxMessagesPerSecond"));
+            Positive(limits, "maxMessageBytes"), Positive(limits, "maxMessagesPerSecond")) { SendQuantumArrivals = sendArrivals };
     }
 
     private static int Positive(JsonElement parent, string key)
