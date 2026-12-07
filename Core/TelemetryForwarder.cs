@@ -12,10 +12,14 @@ public enum ForwardingState { WaitingForTelemetry, Connecting, Sharing, AnotherS
 public sealed class TelemetryForwarder(PairingClient client)
 {
     public async Task RunAsync(PairedMember member, IAsyncEnumerable<TelemetryStreamResponse> input,
-        IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, string? fleetId = null, Func<DateTimeOffset?>? readArrival = null)
+        IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, string? fleetId = null, Func<DateTimeOffset?>? readArrival = null,
+        Func<bool>? shareWallet = null, string? gameLogFolder = null, bool followGameLog = false)
     {
         using var capture = CancellationTokenSource.CreateLinkedTokenSource(token);
         var frames = new LatestFrames();
+        var wallet = new WalletSession();
+        var log = followGameLog ? new ForwardingLog() : null;
+        var logReader = log is null ? Task.CompletedTask : Task.Run(() => log.FollowAsync(gameLogFolder, capture.Token));
         var reader = ReadAsync(input, frames, capture.Token);
         int delayMs = 1000;
         var settings = fleetId is null ? member.Service.Telemetry : null;
@@ -61,7 +65,8 @@ public sealed class TelemetryForwarder(PairingClient client)
                     }
 
                     status.Report(ForwardingState.Connecting);
-                    var result = await ShareAsync(member.Token, settings, frames, status, stopReason, token, fleetId is not null, fleetId is not null ? readArrival : null).ConfigureAwait(false);
+                    var result = await ShareAsync(member.Token, settings, frames, status, stopReason, token, fleetId is not null, fleetId is not null ? readArrival : null,
+                        wallet, shareWallet, log).ConfigureAwait(false);
                     if (result is ForwardingState.Revoked or ForwardingState.FleetEnded)
                     {
                         status.Report(result.Value);
@@ -76,7 +81,7 @@ public sealed class TelemetryForwarder(PairingClient client)
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
                 catch (Exception error) when (error is HttpRequestException or WebSocketException or
-                    TaskCanceledException or InvalidDataException or JsonException or TimeoutException)
+                    OperationCanceledException or InvalidDataException or JsonException or TimeoutException)
                 {
                     status.Report(ForwardingState.Retrying);
                 }
@@ -91,6 +96,7 @@ public sealed class TelemetryForwarder(PairingClient client)
         finally
         {
             await capture.CancelAsync().ConfigureAwait(false);
+            await logReader.ConfigureAwait(false);
             try { await reader.ConfigureAwait(false); }
             catch (OperationCanceledException) when (capture.IsCancellationRequested) { }
             catch (Grpc.Core.RpcException error) when (capture.IsCancellationRequested && error.StatusCode == Grpc.Core.StatusCode.Cancelled) { }
@@ -104,7 +110,7 @@ public sealed class TelemetryForwarder(PairingClient client)
     }
 
     private static async Task<ForwardingState?> ShareAsync(string credential, TelemetrySettings settings,
-        LatestFrames frames, IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, bool fleetOnly, Func<DateTimeOffset?>? readArrival)
+        LatestFrames frames, IProgress<ForwardingState> status, Func<string> stopReason, CancellationToken token, bool fleetOnly, Func<DateTimeOffset?>? readArrival, WalletSession wallet, Func<bool>? shareWallet, ForwardingLog? log)
     {
         using var socket = new ClientWebSocket();
         socket.Options.CollectHttpResponseDetails = true;
@@ -158,6 +164,7 @@ public sealed class TelemetryForwarder(PairingClient client)
         long lastActivityAt = Environment.TickCount64;
         string? previous = null;
         string? bye = null;
+        WalletReport? lastWallet = null;
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(15));
@@ -171,6 +178,13 @@ public sealed class TelemetryForwarder(PairingClient client)
 
                 long now = Environment.TickCount64;
                 while (sent.TryPeek(out long sentAt) && now - sentAt >= 1000) sent.Dequeue();
+                var report = wallet.Update(!fleetOnly && settings.SendWallet && shareWallet?.Invoke() == true,
+                    frames.ReadBalance(), now, log?.UniverseSession ?? 0);
+                if (previous is not null && sent.Count < settings.MaxMessagesPerSecond && report != lastWallet &&
+                    await Send(JsonSerializer.Serialize(new { type = "wallet", wallet = report is null ? null : wallet.WithCurrentAge(report, now) },
+                        WalletSession.JsonOptions), token).ConfigureAwait(false))
+                    lastWallet = report;
+
                 if (sent.Count < settings.MaxMessagesPerSecond)
                 {
                     var (snapshot, eventFrame) = frames.Get();
@@ -201,7 +215,14 @@ public sealed class TelemetryForwarder(PairingClient client)
                     }
                 }
 
-                if (previous is not null && sent.Count < settings.MaxMessagesPerSecond && readArrival?.Invoke() is { } arrival &&
+                if (previous is not null && sent.Count < settings.MaxMessagesPerSecond &&
+                    settings.SendFilteredGameLog && log?.Read() is { } line)
+                {
+                    await Send(JsonSerializer.Serialize(new { type = "log", lines = new[] { line } }), token)
+                        .ConfigureAwait(false);
+                }
+
+                if (log is null && previous is not null && sent.Count < settings.MaxMessagesPerSecond && readArrival?.Invoke() is { } arrival &&
                     settings.SendQuantumArrivals && DateTimeOffset.UtcNow - arrival <= TimeSpan.FromSeconds(10))
                 {
                     string timestamp = arrival.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
@@ -298,6 +319,11 @@ public sealed class TelemetryForwarder(PairingClient client)
                 latest = frame;
                 lastAt = Environment.TickCount64;
             }
+        }
+
+        public long? ReadBalance()
+        {
+            lock (gate) return latest?.Actor?.State?.UecBalance;
         }
 
         public bool IsFresh(int graceMs)

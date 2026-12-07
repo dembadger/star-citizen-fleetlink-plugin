@@ -4,10 +4,15 @@ using FleetLink.Core.Wire;
 
 namespace FleetLink.Core;
 
-public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin, IFleetArrivalTelemetryPlugin
+public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin, IFleetArrivalTelemetryPlugin, IWalletSharingPlugin, IGameLogSettingsPlugin
 {
     private readonly PairingStore store = new(credentialFile);
     private readonly PairingClient client = new();
+    private volatile bool shareWallet;
+    private string? gameLogFolder;
+    public void SetGameLogFolder(string? folder) => gameLogFolder = folder;
+    public void SetWalletSharing(bool enabled) => shareWallet = enabled;
+
     private Service? service;
     private PairedMember? member;
 
@@ -68,7 +73,7 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, I
         var forwarder = new TelemetryForwarder(client);
         var bridge = new StatusBridge(progress);
         await forwarder.RunAsync(paired, ParseFrames(frames, cancellationToken),
-            bridge, stopReason, cancellationToken, fleetId, readArrival).ConfigureAwait(false);
+            bridge, stopReason, cancellationToken, fleetId, readArrival, () => shareWallet, gameLogFolder, followGameLog: true).ConfigureAwait(false);
         if (bridge.Revoked)
         {
             store.Clear();

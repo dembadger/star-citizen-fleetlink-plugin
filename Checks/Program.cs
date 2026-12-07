@@ -11,6 +11,35 @@ static void Check(bool ok, string detail)
     if (!ok) throw new Exception(detail);
 }
 
+if (Environment.GetEnvironmentVariable("KFSC_LOG_FILTER_VECTORS") is { Length: > 0 } vectorsPath)
+{
+    using var vectors = JsonDocument.Parse(File.ReadAllText(vectorsPath));
+    int count = 0;
+    foreach (var entry in vectors.RootElement.GetProperty("cases").EnumerateArray())
+    {
+        var expected = entry.GetProperty("out").GetString();
+        var actual = LogFilter.Filter(entry.GetProperty("in").GetString()!);
+        Check(expected == actual, $"KFSC log filter mismatch in vector {count}");
+        if (actual is not null) Check(LogFilter.Filter(actual) == actual, $"Unsafe canonical log vector {count}");
+        count++;
+    }
+    Console.WriteLine($"KFSC Game.log parity verified against {count} canonical filter vectors.");
+}
+
+var wallet = new WalletSession();
+Check(wallet.Update(false, 1000, 0, 1) is null, "Wallet must start off");
+Check(wallet.Update(true, 0, 0, 1) is null, "Missing proto balance must be ignored");
+Check(wallet.Update(true, 1000, 100, 1) is { Balance: 1000, Earned: 0, Spent: 0 }, "Initial wallet report");
+Check(wallet.Update(true, 1300, 200, 1) is { Balance: 1300, Earned: 300, Spent: 0 }, "Wallet earnings");
+var spend = wallet.Update(true, 1200, 300, 1);
+Check(spend is { Balance: 1200, Earned: 300, Spent: 100 }, "Wallet spending");
+var reconnect = JsonSerializer.SerializeToElement(wallet.WithCurrentAge(spend!, 600));
+Check(reconnect.GetProperty("sinceAgoMs").GetInt64() == 500 &&
+    reconnect.GetProperty("series").GetArrayLength() == 3, "Reconnect wallet age and series");
+Check(wallet.Update(false, 1200, 700, 1) is null, "Wallet opt-out must clear the report");
+Check(wallet.Update(true, 1400, 800, 1) is { Balance: 1400, Earned: 0, Spent: 0 }, "Wallet opt-in resets totals");
+Check(wallet.Update(true, 1600, 900, 2) is { Balance: 1600, Earned: 0, Spent: 0 }, "Universe change resets totals");
+
 var calls = new List<string>();
 var unpairStatus = HttpStatusCode.NoContent;
 var version = 1;

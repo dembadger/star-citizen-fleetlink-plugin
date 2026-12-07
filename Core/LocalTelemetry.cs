@@ -8,9 +8,9 @@ namespace FleetLink.Core;
 public static class LocalTelemetry
 {
     public static async IAsyncEnumerable<TelemetryStreamResponse> ReadAsync(
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken, string address = "http://127.0.0.1:2942")
     {
-        using var channel = GrpcChannel.ForAddress("http://127.0.0.1:2942");
+        using var channel = GrpcChannel.ForAddress(address);
         var client = new GameTelemetryService.GameTelemetryServiceClient(channel);
         while (!cancellationToken.IsCancellationRequested)
         {

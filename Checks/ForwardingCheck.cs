@@ -29,7 +29,7 @@ internal static class ForwardingCheck
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options =>
         {
-            options.Listen(IPAddress.Loopback, 2942, listen => listen.Protocols = HttpProtocols.Http2);
+            options.Listen(IPAddress.IPv6Loopback, 0, listen => listen.Protocols = HttpProtocols.Http2);
             options.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http1);
         });
         await using var app = builder.Build();
@@ -116,14 +116,16 @@ internal static class ForwardingCheck
         try
         {
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
-                .Single(value => !value.EndsWith(":2942"));
+                                .Single(value => new Uri(value).Host == "127.0.0.1");
+            var grpcAddress = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
+                .Single(value => new Uri(value).Host == "[::1]");
             using var client = new PairingClient();
             var service = await client.DiscoverAsync(address, deadline.Token);
             var member = new PairedMember(service, "Tester", "test-token");
             var forwarder = new TelemetryForwarder(client);
             using var share = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             var arrivals = Channel.CreateUnbounded<DateTimeOffset>();
-            var run = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(share.Token), new StatusQueue(states), () => "paused", share.Token,
+            var run = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(share.Token, grpcAddress), new StatusQueue(states), () => "paused", share.Token,
                 "alpha", () => arrivals.Reader.TryRead(out var arrival) ? arrival : null);
 
             async Task WaitForState(ForwardingState expected)
@@ -180,7 +182,7 @@ internal static class ForwardingCheck
             await run.WaitAsync(deadline.Token);
 
             using var resumed = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-            var resume = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(resumed.Token), new StatusQueue(states), () => "quit", resumed.Token);
+            var resume = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(resumed.Token, grpcAddress), new StatusQueue(states), () => "quit", resumed.Token);
             await WaitForState(ForwardingState.WaitingForTelemetry);
             await outgoing.Writer.WriteAsync(frame, deadline.Token);
             await Message("hello");

@@ -7,7 +7,7 @@ using FleetLink.Contracts;
 
 namespace FleetLink.Core;
 
-internal sealed record FleetDiscoverySettings(Uri Url, int PollIntervalMs, bool Membership, Uri? TelemetryBase);
+internal sealed record FleetDiscoverySettings(Uri Url, int PollIntervalMs, bool Membership, Uri? TelemetryBase, bool ConcurrentOrgSharing);
 
 public sealed partial class PairingClient
 {
@@ -34,7 +34,8 @@ public sealed partial class PairingClient
             telemetryBase = candidate;
         }
         return new FleetDiscoverySettings(url, Math.Clamp(ms, 5000, 300000),
-            discovery.TryGetProperty("membership", out var membership) && membership.ValueKind == JsonValueKind.True, telemetryBase);
+            discovery.TryGetProperty("membership", out var membership) && membership.ValueKind == JsonValueKind.True, telemetryBase,
+            discovery.TryGetProperty("concurrentOrgSharing", out var concurrent) && concurrent.ValueKind == JsonValueKind.True);
     }
 
     public async IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(PairedMember member,
@@ -42,15 +43,17 @@ public sealed partial class PairingClient
     {
         FleetDiscoverySettings? settings = null;
         int failureDelay = 5000;
+        long refreshManifestAt = 0;
         while (!token.IsCancellationRequested)
         {
             FleetDiscoveryUpdate update;
             try
             {
-                if (settings is null)
+                if (settings is null || Environment.TickCount64 >= refreshManifestAt)
                 {
                     var fresh = await DiscoverAsync(member.Service.Server.AbsoluteUri, token).ConfigureAwait(false);
-                    if (SameOrigin(member.Service.Api, fresh.Api)) settings = fresh.FleetDiscovery;
+                    settings = SameOrigin(member.Service.Api, fresh.Api) ? fresh.FleetDiscovery : null;
+                    refreshManifestAt = Environment.TickCount64 + 30_000;
                 }
 
                 update = settings is null
@@ -89,6 +92,7 @@ public sealed partial class PairingClient
             .Select(entry => new DiscoverableFleet(Required(entry, "id"), Required(entry, "name"))
             {
                 FleetTelemetryAvailable = settings.TelemetryBase is not null,
+                ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
                 Membership = settings.Membership && entry.TryGetProperty("membership", out var state) &&
                     state.ValueKind == JsonValueKind.String ? state.GetString() : null,
             }).ToArray();
