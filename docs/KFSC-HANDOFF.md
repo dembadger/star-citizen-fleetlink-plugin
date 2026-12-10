@@ -88,7 +88,7 @@ Both Windows apps will use one shared input library for file discovery, tailing,
 
 Add **Forget this device locally** to the shared FleetLink plugin and expose it in both Forwarder and MobiGlass. It should stop sharing and discovery for the current pairing, clear the locally stored credential and pairing state, and let the user pair with another server even when the original server is offline.
 
-Keep **Unpair this device** for revoking the credential on the server. Before forgetting locally, tell the user that the old server may still list the device and that they can revoke it there when it comes back online. Forgotten pairings must stay forgotten after restarting the app.
+Show one pairing-removal button. Use **Unpair this device** when the paired server is reachable and **Forget this device locally** when it is unreachable. If the server becomes unavailable during unpairing, offer the local action with confirmation. Before forgetting locally, tell the user that the old server may still list the device and that they can revoke it there when it comes back online. Forgotten pairings must stay forgotten after restarting the app.
 
 **Acceptance test:** Pair to a local KFSC server, stop the server, then forget the device in each host app. Restart the app and pair to another server. When the original server is back, verify its old pairing can be revoked there.
 
