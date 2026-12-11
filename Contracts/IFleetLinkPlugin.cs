@@ -38,7 +38,7 @@ public interface IFleetDiscoveryPlugin
     IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken);
 }
 
-public sealed record FleetMemberTelemetry(string Name, string? Ship, double? Speed, double? Heading);
+public sealed record FleetMemberTelemetry(string Name, string? Ship, double? Speed, double? Heading, double? Health = null);
 
 public sealed record FleetOrder(string Id, string Text, long IssuedAt, long? AcknowledgedAt);
 

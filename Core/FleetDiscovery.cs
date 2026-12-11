@@ -130,7 +130,7 @@ public sealed partial class PairingClient
         {
             if (OptionalText(member, "name") is not { Length: > 0 } name) continue;
             members.Add(new FleetMemberTelemetry(name, OptionalText(member, "ship"),
-                OptionalNumber(member, "speed"), OptionalNumber(member, "heading")));
+                OptionalNumber(member, "speed"), OptionalNumber(member, "heading"), OptionalNumber(member, "health")));
         }
         return members;
     }
