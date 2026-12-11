@@ -94,6 +94,7 @@ public sealed partial class PairingClient
                 FleetTelemetryAvailable = settings.TelemetryBase is not null,
                 ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
                 Order = ReadOrder(entry),
+                SharingRequirementNotice = ReadSharingRequirementNotice(entry),
                 Telemetry = ReadFleetTelemetry(entry),
                 Membership = settings.Membership && entry.TryGetProperty("membership", out var state) &&
                     state.ValueKind == JsonValueKind.String ? state.GetString() : null,
@@ -142,6 +143,24 @@ public sealed partial class PairingClient
     private static double? OptionalNumber(JsonElement entry, string field) =>
         entry.TryGetProperty(field, out var property) && property.ValueKind == JsonValueKind.Number &&
         property.TryGetDouble(out double value) && double.IsFinite(value) ? value : null;
+
+    private static string? ReadSharingRequirementNotice(JsonElement fleet)
+    {
+        if (OptionalText(fleet, "membership") != "joined" ||
+            !fleet.TryGetProperty("missingSharing", out var missing) ||
+            missing.ValueKind != JsonValueKind.Array) return null;
+        var labels = missing.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.String
+            ? value.GetString() switch
+            {
+                "location" => "location and heading",
+                "ship" => "ship and flight readings",
+                "vitals" => "player vitals",
+                "gameLog" => "Game.log events",
+                _ => null
+            }
+            : null).OfType<string>().Distinct().ToArray();
+        return labels.Length == 0 ? null : $"Fleet sharing paused. Review permissions on the fleet page. Required: {string.Join(", ", labels)}.";
+    }
 
     private static FleetOrder? ReadOrder(JsonElement fleet)
     {

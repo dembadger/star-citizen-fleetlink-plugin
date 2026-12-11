@@ -70,6 +70,7 @@ using var client = new PairingClient(new Handler(async request =>
         return new HttpResponseMessage(discoveryStatus)
         {
             Content = JsonContent.Create(new { fleets = new[] { new { id = "example", name = "Test operation", membership = "joined",
+                missingSharing = new[] { "vitals" },
                 telemetry = new[] { new { name = "Pilot", ship = "ORIG_m80", speed = 45, heading = 92 } },
                 order = new { id = "order-1", text = "Hold position", issuedAt = 1L, acknowledgedAt = (long?)null } } } })
         };
@@ -125,6 +126,7 @@ var roster = await FirstFleetUpdateAsync();
 Check(roster.State == FleetDiscoveryState.Available && roster.Fleets.Single().Name == "Test operation",
     "Existing pairing must discover an available fleet");
 var joinedFleet = (await FirstFleetUpdateAsync()).Fleets.Single();
+Check(joinedFleet.SharingRequirementNotice?.Contains("player vitals") == true, "Missing requirements were not surfaced");
 Check(joinedFleet.Order?.Text == "Hold position", "Fleet order was not delivered");
 Check(joinedFleet.Telemetry.Single() == new FleetMemberTelemetry("Pilot", "ORIG_m80", 45, 92), "Fleet readings were not delivered");
 await client.AcknowledgeFleetOrderAsync(member, "example", "order-1", CancellationToken.None);
