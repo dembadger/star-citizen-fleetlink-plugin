@@ -94,6 +94,7 @@ public sealed partial class PairingClient
                 FleetTelemetryAvailable = settings.TelemetryBase is not null,
                 ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
                 Order = ReadOrder(entry),
+                Telemetry = ReadFleetTelemetry(entry),
                 Membership = settings.Membership && entry.TryGetProperty("membership", out var state) &&
                     state.ValueKind == JsonValueKind.String ? state.GetString() : null,
             }).ToArray();
@@ -118,12 +119,36 @@ public sealed partial class PairingClient
         return Required(document, "state");
     }
 
+    private static IReadOnlyList<FleetMemberTelemetry> ReadFleetTelemetry(JsonElement fleet)
+    {
+        if (!fleet.TryGetProperty("membership", out var membership) || membership.ValueKind != JsonValueKind.String ||
+            membership.GetString() != "joined" || !fleet.TryGetProperty("telemetry", out var telemetry) ||
+            telemetry.ValueKind != JsonValueKind.Array) return Array.Empty<FleetMemberTelemetry>();
+
+        var members = new List<FleetMemberTelemetry>();
+        foreach (var member in telemetry.EnumerateArray())
+        {
+            if (OptionalText(member, "name") is not { Length: > 0 } name) continue;
+            members.Add(new FleetMemberTelemetry(name, OptionalText(member, "ship"),
+                OptionalNumber(member, "speed"), OptionalNumber(member, "heading")));
+        }
+        return members;
+    }
+
+    private static string? OptionalText(JsonElement entry, string field) =>
+        entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(field, out var property) &&
+        property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+
+    private static double? OptionalNumber(JsonElement entry, string field) =>
+        entry.TryGetProperty(field, out var property) && property.ValueKind == JsonValueKind.Number &&
+        property.TryGetDouble(out double value) && double.IsFinite(value) ? value : null;
+
     private static FleetOrder? ReadOrder(JsonElement fleet)
     {
         if (!fleet.TryGetProperty("order", out var order) || order.ValueKind != JsonValueKind.Object ||
             !order.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
             !order.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String ||
-            !order.TryGetProperty("issuedAt", out var issued) || !issued.TryGetInt64(out long issuedAt)) return null;
+            !order.TryGetProperty("issuedAt", out var issued) || issued.ValueKind != JsonValueKind.Number || !issued.TryGetInt64(out long issuedAt)) return null;
         long? ackAt = order.TryGetProperty("acknowledgedAt", out var ack) && ack.ValueKind == JsonValueKind.Number &&
             ack.TryGetInt64(out long value) ? value : null;
         return new FleetOrder(id.GetString()!, text.GetString()!, issuedAt, ackAt);
