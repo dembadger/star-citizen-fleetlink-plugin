@@ -38,6 +38,13 @@ public interface IFleetDiscoveryPlugin
     IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken);
 }
 
+public sealed record FleetOrder(string Id, string Text, long IssuedAt, long? AcknowledgedAt);
+
+public interface IFleetOrdersPlugin
+{
+    Task AcknowledgeFleetOrderAsync(string fleetId, string orderId, CancellationToken cancellationToken);
+}
+
 public interface IFleetMembershipPlugin
 {
     Task<string> ChangeFleetMembershipAsync(string fleetId, bool leave, CancellationToken cancellationToken);
@@ -59,6 +66,7 @@ public interface IFleetArrivalTelemetryPlugin
 public sealed record DiscoverableFleet(string Id, string Name)
 {
     public string? Membership { get; init; }
+    public FleetOrder? Order { get; init; }
     public bool FleetTelemetryAvailable { get; init; }
     public bool ConcurrentOrgSharing { get; init; }
     public bool CanShareFleet => FleetTelemetryAvailable && Membership == "joined";

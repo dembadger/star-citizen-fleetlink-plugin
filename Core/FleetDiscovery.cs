@@ -93,6 +93,7 @@ public sealed partial class PairingClient
             {
                 FleetTelemetryAvailable = settings.TelemetryBase is not null,
                 ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
+                Order = ReadOrder(entry),
                 Membership = settings.Membership && entry.TryGetProperty("membership", out var state) &&
                     state.ValueKind == JsonValueKind.String ? state.GetString() : null,
             }).ToArray();
@@ -115,6 +116,35 @@ public sealed partial class PairingClient
         response.EnsureSuccessStatusCode();
         var document = await response.Content.ReadFromJsonAsync<JsonElement>(token).ConfigureAwait(false);
         return Required(document, "state");
+    }
+
+    private static FleetOrder? ReadOrder(JsonElement fleet)
+    {
+        if (!fleet.TryGetProperty("order", out var order) || order.ValueKind != JsonValueKind.Object ||
+            !order.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+            !order.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String ||
+            !order.TryGetProperty("issuedAt", out var issued) || !issued.TryGetInt64(out long issuedAt)) return null;
+        long? ackAt = order.TryGetProperty("acknowledgedAt", out var ack) && ack.ValueKind == JsonValueKind.Number &&
+            ack.TryGetInt64(out long value) ? value : null;
+        return new FleetOrder(id.GetString()!, text.GetString()!, issuedAt, ackAt);
+    }
+
+    public async Task AcknowledgeFleetOrderAsync(PairedMember member, string fleetId, string orderId, CancellationToken token)
+    {
+        var fresh = await DiscoverAsync(member.Service.Server.AbsoluteUri, token).ConfigureAwait(false);
+        if (!SameOrigin(member.Service.Api, fresh.Api) || fresh.FleetDiscovery is not { Membership: true } settings)
+            throw new InvalidOperationException("Fleet orders are unavailable on this server.");
+        var url = new UriBuilder(settings.Url)
+        {
+            Path = settings.Url.AbsolutePath.TrimEnd('/') + "/" + Uri.EscapeDataString(fleetId) + "/order",
+        }.Uri;
+        using var request = new HttpRequestMessage(HttpMethod.Patch, url)
+        {
+            Content = JsonContent.Create(new { id = orderId }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", member.Token);
+        using var response = await http.SendAsync(request, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
     }
 
     private static FleetDiscoveryUpdate Empty(FleetDiscoveryState state) => new(state, Array.Empty<DiscoverableFleet>());

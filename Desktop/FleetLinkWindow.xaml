@@ -43,6 +43,33 @@
              <StackPanel>
                <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
                <TextBlock Text="{Binding MembershipLabel}"/>
+               <StackPanel Margin="0,5,0,0">
+                 <StackPanel.Style>
+                   <Style TargetType="StackPanel">
+                     <Style.Triggers>
+                       <DataTrigger Binding="{Binding Order}" Value="{x:Null}">
+                         <Setter Property="Visibility" Value="Collapsed"/>
+                       </DataTrigger>
+                     </Style.Triggers>
+                   </Style>
+                 </StackPanel.Style>
+                 <TextBlock Text="Fleet order" FontWeight="SemiBold"/>
+                 <TextBlock Text="{Binding Order.Text}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                 <Button Padding="8,3" HorizontalAlignment="Left" Click="AcknowledgeOrder">
+                   <Button.Style>
+                     <Style TargetType="Button">
+                       <Setter Property="Content" Value="Acknowledged"/>
+                       <Setter Property="IsEnabled" Value="False"/>
+                       <Style.Triggers>
+                         <DataTrigger Binding="{Binding Order.AcknowledgedAt}" Value="{x:Null}">
+                           <Setter Property="Content" Value="Acknowledge"/>
+                           <Setter Property="IsEnabled" Value="True"/>
+                         </DataTrigger>
+                       </Style.Triggers>
+                     </Style>
+                   </Button.Style>
+                 </Button>
+               </StackPanel>
              </StackPanel>
            </DockPanel>
          </DataTemplate>
