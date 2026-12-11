@@ -478,12 +478,19 @@ public partial class FleetLinkWindow : Window
 
     private async void AcknowledgeOrder(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: DiscoverableFleet { Order: { } order } fleet } ||
-            plugin is not IFleetOrdersPlugin orders) return;
+        if (sender is FrameworkElement { DataContext: DiscoverableFleet { Order: { } order } fleet })
+            await AcknowledgeFleetOrderAsync(fleet.Id, order.Id);
+    }
+
+    public async Task AcknowledgeFleetOrderAsync(string fleetId, string orderId)
+    {
+        if (plugin is not IFleetOrdersPlugin orders ||
+            AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId)?.Order is not { } order ||
+            order.Id != orderId || order.AcknowledgedAt is not null) return;
         await RunAsync(async () =>
         {
-            await orders.AcknowledgeFleetOrderAsync(fleet.Id, order.Id, lifetime.Token);
-            var updated = AvailableFleets.Select(entry => entry.Id == fleet.Id && entry.Order?.Id == order.Id
+            await orders.AcknowledgeFleetOrderAsync(fleetId, order.Id, lifetime.Token);
+            var updated = AvailableFleets.Select(entry => entry.Id == fleetId && entry.Order?.Id == order.Id
                 ? entry with { Order = order with { AcknowledgedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() } }
                 : entry).ToArray();
             ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
