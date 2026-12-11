@@ -29,6 +29,8 @@ public partial class FleetLinkWindow : Window
     private readonly bool embedded;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Task checks;
+    private readonly Task pairingReachability;
+    private bool pairingServerOffline;
     private PairingIdentity? pairing;
     private ServiceIdentity? service;
     private sealed class ShareRun
@@ -89,7 +91,7 @@ public partial class FleetLinkWindow : Window
         disabledPath = Path.Combine(settingsDirectory, "disabled");
         fleetAlertsPath = Path.Combine(settingsDirectory, "fleet-alerts");
         FleetAlerts.IsChecked = File.Exists(fleetAlertsPath);
-        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 5, 1));
+        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 5, 2));
         plugin = runtime.Open(Path.Combine(settingsDirectory, "pair.dat"));
         gameLogPathSetting = Path.Combine(settingsDirectory, "game-log-path");
         defaultGameLogFolder = gameLogFolder ?? Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCMOBIGLAS_GAME_LOG"));
@@ -110,6 +112,7 @@ public partial class FleetLinkWindow : Window
             ? $"Using bundled FleetLink {runtime.ActiveVersion} after the installed update failed to load."
             : $"FleetLink {runtime.ActiveVersion}";
         checks = CheckUpdatesAsync();
+        pairingReachability = WatchPairingReachabilityAsync();
         StartFleetWatch();
     }
 
@@ -121,7 +124,7 @@ public partial class FleetLinkWindow : Window
         await StopFleetWatchAsync();
         await PauseAsync("quit");
         if (operation is not null) await operation;
-        await checks;
+        await Task.WhenAll(checks, pairingReachability);
         plugin.Dispose();
         runtime.Dispose();
         lifetime.Dispose();
@@ -184,6 +187,7 @@ public partial class FleetLinkWindow : Window
     private void Display()
     {
         var current = pairing?.Service ?? service;
+        UpdatePairingRemovalButton();
         Settings.IsEnabled = Enabled.IsChecked == true;
         Identity.Text = current is null ? "" : $"{current.Name} · {current.ApiHost}";
         Address.IsReadOnly = pairing is not null;
@@ -238,19 +242,74 @@ public partial class FleetLinkWindow : Window
         var code = Code.Password;
         Code.Clear();
         pairing = await plugin.PairAsync(code, label);
+        pairingServerOffline = false;
         Display();
         StartFleetWatch();
     });
 
+    private async Task WatchPairingReachabilityAsync()
+    {
+        if (plugin is not ILocalPairingPlugin local) return;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        try
+        {
+            do
+            {
+                var current = pairing;
+                if (current is null || operation is not null) continue;
+                bool reachable = await local.IsPairingServerReachableAsync(lifetime.Token);
+                if (!ReferenceEquals(current, pairing) || operation is not null) continue;
+                pairingServerOffline = !reachable;
+                UpdatePairingRemovalButton();
+            } while (await timer.WaitForNextTickAsync(lifetime.Token));
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+    }
+
+    private void UpdatePairingRemovalButton()
+    {
+        RemovePairing.Content = pairingServerOffline ? "Forget this device locally" : "Unpair this device";
+    }
+
+    private bool ConfirmForgetPairing() => MessageBox.Show(this,
+        "Forget the pairing on this PC? The old server may still list this device. Revoke it there when the server is back online.",
+        "Forget this device locally", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+        == MessageBoxResult.Yes;
+
     private async void Unpair(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
+        if (pairing is null) return;
+        var local = plugin as ILocalPairingPlugin;
+        bool forget = pairingServerOffline && local is not null;
+        if (forget && !ConfirmForgetPairing()) return;
+
         await StopFleetWatchAsync();
         await PauseAsync("paused");
-        await plugin.UnpairAsync();
-        pairing = null;
-        service = null;
-        Display();
-        Status.Text = "Unpaired.";
+        try
+        {
+            if (!forget)
+            {
+                try { await plugin.UnpairAsync(); }
+                catch (Exception error) when (local is not null && error is (HttpRequestException or TaskCanceledException))
+                {
+                    if (await local.IsPairingServerReachableAsync(lifetime.Token)) throw;
+                    pairingServerOffline = true;
+                    UpdatePairingRemovalButton();
+                    if (!ConfirmForgetPairing()) return;
+                    forget = true;
+                }
+            }
+
+            if (forget) local!.ForgetPairing();
+            pairing = null;
+            service = null;
+            pairingServerOffline = false;
+            preferredFleetId = null;
+            autoShareFleetId = null;
+            Display();
+            Status.Text = forget ? "Pairing forgotten on this PC." : "Unpaired.";
+        }
+        finally { if (pairing is not null) StartFleetWatch(); }
     });
 
     private async void ToggleShare(object sender, RoutedEventArgs e) => await ToggleSharingAsync();

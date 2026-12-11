@@ -64,7 +64,7 @@
      <TextBlock x:Name="SharingStatus" TextWrapping="Wrap" Margin="0,6"/>
      <WrapPanel>
       <Button x:Name="Share" Content="Start org sharing" Margin="0,0,6,0" Padding="12,4" Click="ToggleShare"/>
-      <Button Content="Unpair this device" Padding="12,4" Click="Unpair"/>
+      <Button x:Name="RemovePairing" Content="Unpair this device" Padding="12,4" Click="Unpair"/>
      </WrapPanel>
     </StackPanel>
    </StackPanel>

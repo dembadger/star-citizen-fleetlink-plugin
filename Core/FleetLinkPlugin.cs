@@ -4,7 +4,7 @@ using FleetLink.Core.Wire;
 
 namespace FleetLink.Core;
 
-public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin, IFleetArrivalTelemetryPlugin, IWalletSharingPlugin, IGameLogSettingsPlugin
+public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin, IFleetArrivalTelemetryPlugin, IWalletSharingPlugin, IGameLogSettingsPlugin, ILocalPairingPlugin
 {
     private readonly PairingStore store = new(credentialFile);
     private readonly PairingClient client = new();
@@ -49,8 +49,19 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, I
     {
         if (member is null) return;
         await client.UnpairAsync(member).ConfigureAwait(false);
+        ForgetPairing();
+    }
+
+    public Task<bool> IsPairingServerReachableAsync(CancellationToken cancellationToken) =>
+        member is { } paired
+            ? client.IsUnpairEndpointReachableAsync(paired.Service, cancellationToken)
+            : Task.FromResult(false);
+
+    public void ForgetPairing()
+    {
         store.Clear();
         member = null;
+        service = null;
     }
 
     public Task ShareAsync(IAsyncEnumerable<ReadOnlyMemory<byte>> frames, IProgress<ShareStatus> progress,
