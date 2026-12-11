@@ -132,9 +132,11 @@ Keep KFSC as the source of truth for the schedule and RSVPs. Apply the same flee
 
 **Acceptance test:** Schedule an op in KFSC and confirm an eligible member can find it and RSVP from Discord. Reschedule it from Discord as a commander and verify the new time appears in both places. Confirm an ineligible member cannot see or change the op.
 
-### Longer-term MobiGlass comms exploration
+### Future feature: Discord fleet voice comms
 
-After Discord fleet scheduling and RSVPs are working, explore optional Discord comms features on the MFD. Start by considering which fleet-related channel or voice status would be useful at a glance and which shortcuts would help during an op. Agree on the scope with the org before committing to specific controls.
+1. **Squad and Command rooms.** Give each opted-in fleet a Discord voice category with one room per squad and a separate Command room. Let fleet members join their assigned squad room. Restrict Command to commanders and designated squad leads. Keep the server and channel configuration per org.
+2. **Command push-to-talk.** Give squad leads a separate push-to-talk binding for Command while they stay connected to their Discord squad room. Use a separate audio path for command traffic so they can hear and answer Command without leaving squad voice. Validate this with two squads and a commander before designing MobiGlass controls.
+
 
 ## First KFSC contribution
 
