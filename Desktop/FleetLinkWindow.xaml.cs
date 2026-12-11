@@ -91,7 +91,7 @@ public partial class FleetLinkWindow : Window
         disabledPath = Path.Combine(settingsDirectory, "disabled");
         fleetAlertsPath = Path.Combine(settingsDirectory, "fleet-alerts");
         FleetAlerts.IsChecked = File.Exists(fleetAlertsPath);
-        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 5, 2));
+        runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 5, 3));
         plugin = runtime.Open(Path.Combine(settingsDirectory, "pair.dat"));
         gameLogPathSetting = Path.Combine(settingsDirectory, "game-log-path");
         defaultGameLogFolder = gameLogFolder ?? Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCMOBIGLAS_GAME_LOG"));
@@ -475,6 +475,20 @@ public partial class FleetLinkWindow : Window
         if (await updates.MoveNextAsync()) ShowFleets(updates.Current);
         StartFleetWatch();
     });
+
+    private async void AcknowledgeOrder(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: DiscoverableFleet { Order: { } order } fleet } ||
+            plugin is not IFleetOrdersPlugin orders) return;
+        await RunAsync(async () =>
+        {
+            await orders.AcknowledgeFleetOrderAsync(fleet.Id, order.Id, lifetime.Token);
+            var updated = AvailableFleets.Select(entry => entry.Id == fleet.Id && entry.Order?.Id == order.Id
+                ? entry with { Order = order with { AcknowledgedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() } }
+                : entry).ToArray();
+            ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
+        });
+    }
 
     private async void ChangeFleetMembership(object sender, RoutedEventArgs e)
     {
