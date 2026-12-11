@@ -83,6 +83,11 @@ using var client = new PairingClient(new Handler(async request =>
             _ => new HttpResponseMessage(HttpStatusCode.NotFound)
         };
     }
+    if (path == "/unpair" && request.Method == HttpMethod.Head)
+    {
+        Check(request.Headers.Authorization is null, "Reachability probe sent a credential");
+        return new HttpResponseMessage(unpairStatus);
+    }
     Check(path == "/unpair" && request.Method == HttpMethod.Post &&
         request.Headers.Authorization?.ToString() == "Bearer synthetic-test-credential", "Incorrect unpair request");
     return new HttpResponseMessage(unpairStatus);
@@ -128,13 +133,21 @@ if (OperatingSystem.IsWindows())
         var restored = new PairingStore(path).Load()!;
         Check(restored == member, "Restart did not restore pairing");
         unpairStatus = HttpStatusCode.ServiceUnavailable;
+        Check(!await client.IsUnpairEndpointReachableAsync(restored.Service, CancellationToken.None), "Outage was treated as reachable");
         try { await client.UnpairAsync(restored); throw new Exception("Accepted offline unpair"); }
         catch (HttpRequestException) { Check(store.Load() == member, "Lost pairing during outage"); }
+        unpairStatus = HttpStatusCode.MethodNotAllowed;
+        Check(await client.IsUnpairEndpointReachableAsync(restored.Service, CancellationToken.None), "POST-only endpoint was treated as offline");
         unpairStatus = HttpStatusCode.Unauthorized;
         Check(!await client.UnpairAsync(restored), "Revoked credential");
         unpairStatus = HttpStatusCode.NoContent;
         Check(await client.UnpairAsync(restored), "Successful unpair");
-        store.Clear();
+        using (var localPlugin = new FleetLinkPlugin(path))
+        {
+            Check(localPlugin.LoadPairing() is not null, "Expected saved pairing before forgetting");
+            localPlugin.ForgetPairing();
+            Check(localPlugin.LoadPairing() is null, "Forgotten pairing reloaded");
+        }
         Check(store.Load() == null, "Credential retained");
     }
     finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }

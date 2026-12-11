@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>FleetLink.Core</AssemblyName>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <Version>0.5.1</Version>
+    <Version>0.5.2</Version>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Checks" />

@@ -17,6 +17,12 @@ public sealed record ServiceIdentity(string Address, string Name, string ApiHost
 public sealed record PairingIdentity(string UserName, ServiceIdentity Service);
 public enum ShareStatus { WaitingForTelemetry, Connecting, Sharing, AnotherSource, Retrying, Disabled, Revoked, FleetEnded }
 
+public interface ILocalPairingPlugin
+{
+    Task<bool> IsPairingServerReachableAsync(CancellationToken cancellationToken);
+    void ForgetPairing();
+}
+
 public interface IGameLogSettingsPlugin
 {
     void SetGameLogFolder(string? folder);
