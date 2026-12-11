@@ -65,7 +65,7 @@ public partial class FleetLinkWindow : Window
         AvailableFleets.FirstOrDefault(fleet => fleet.Id == preferredFleetId && fleet.CanShareFleet)
         ?? AvailableFleets.FirstOrDefault(fleet => fleet.CanShareFleet);
 
-    public string SharingButtonText => fleetSharing is not null ? "Pause fleet sharing"
+    public string SharingButtonText => fleetSharing is not null ? "Stop sharing & leave fleet"
         : PreferredSharingFleet is not null ? "Resume fleet sharing"
         : orgSharing is not null ? "Pause org sharing" : "Start org sharing";
 
@@ -317,15 +317,18 @@ public partial class FleetLinkWindow : Window
     public async Task ToggleSharingAsync()
     {
         if (!CanToggleSharing || awaitingAudience) return;
-        if (fleetSharing is not null)
-        {
-            await StopChannelAsync(fleetSharing, "paused");
-            return;
-        }
+        var currentRun = fleetSharing;
+        var currentFleet = activeFleetId;
         bool fleetRequested = PreferredSharingFleet is not null;
         awaitingAudience = true;
         try
         {
+            if (currentRun is not null)
+            {
+                if (currentFleet is not null)
+                    await UpdateFleetMembershipAsync(currentFleet, currentRun);
+                return;
+            }
             if (plugin is IFleetDiscoveryPlugin discovery)
             {
                 await using var updates = discovery.WatchFleetsAsync(lifetime.Token).GetAsyncEnumerator();
@@ -503,20 +506,23 @@ public partial class FleetLinkWindow : Window
             await ChangeFleetMembershipAsync(fleet.Id);
     }
 
-    public Task ChangeFleetMembershipAsync(string fleetId) => RunAsync(async () =>
+    public Task ChangeFleetMembershipAsync(string fleetId) => UpdateFleetMembershipAsync(fleetId);
+
+    private Task UpdateFleetMembershipAsync(string fleetId, ShareRun? stopRun = null) => RunAsync(async () =>
     {
         var fleet = AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId);
-        if (fleet?.MembershipAction is null || plugin is not IFleetMembershipPlugin membership ||
+        if ((stopRun is null && fleet?.MembershipAction is null) || plugin is not IFleetMembershipPlugin membership ||
             pairing is null || Enabled.IsChecked != true) return;
         try
         {
-            var requesting = fleet.Membership == "none";
-            var state = await membership.ChangeFleetMembershipAsync(fleet.Id, !requesting, lifetime.Token);
-            if (requesting && fleet.FleetTelemetryAvailable && state is "pending" or "joined")
-                autoShareFleetId = fleet.Id;
-            else if (autoShareFleetId == fleet.Id)
+            if (stopRun is not null) await StopChannelAsync(stopRun, "paused");
+            var requesting = stopRun is null && fleet?.Membership == "none";
+            var state = await membership.ChangeFleetMembershipAsync(fleetId, !requesting, lifetime.Token);
+            if (requesting && fleet?.FleetTelemetryAvailable == true && state is "pending" or "joined")
+                autoShareFleetId = fleetId;
+            else if (autoShareFleetId == fleetId)
                 autoShareFleetId = null;
-            var updated = AvailableFleets.Select(entry => entry.Id == fleet.Id ? entry with { Membership = state } : entry).ToArray();
+            var updated = AvailableFleets.Select(entry => entry.Id == fleetId ? entry with { Membership = state } : entry).ToArray();
             ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
             StartFleetWatch();
         }
