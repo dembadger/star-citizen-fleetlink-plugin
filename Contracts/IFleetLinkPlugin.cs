@@ -69,6 +69,7 @@ public sealed record DiscoverableFleet(string Id, string Name)
 {
     public string? Membership { get; init; }
     public FleetOrder? Order { get; init; }
+    public string? SharingRequirementNotice { get; init; }
     public IReadOnlyList<FleetMemberTelemetry> Telemetry { get; init; } = Array.Empty<FleetMemberTelemetry>();
     public bool FleetTelemetryAvailable { get; init; }
     public bool ConcurrentOrgSharing { get; init; }
@@ -77,7 +78,7 @@ public sealed record DiscoverableFleet(string Id, string Name)
     public string? MembershipLabel => Membership switch
     {
         "pending" => "Awaiting commander approval",
-        "joined" => "Joined",
+        "joined" => SharingRequirementNotice ?? "Joined",
         "rejected" => "Request rejected",
         "ended" => "Fleet ended",
         _ => null,
