@@ -124,6 +124,12 @@ also be on the Boarding Team. Show both assignments on the roster, track
 capacity separately for each group, and let commanders change one assignment
 independently of the others.
 
+## Proposed Forwarder fleet panel
+
+Use one fleet panel in the standalone Forwarder. Show available fleets and join status before admission. After joining, show the fleet and squad names, the current order and acknowledgement, a compact roster with the available telemetry, and sharing controls and permission notices. Keep fleet and org sharing visible as separate controls.
+
+Use the same FleetLink membership, order and sharing behavior as MobiGlass. Leave screen layouts, hardware bindings and break-in to MobiGlass. Confirm the roster fields and how much fleet detail belongs in the panel before implementation.
+
 ## Future feature: Discord fleet operations
 
 Discord is the org's primary comms channel. Start by letting members see upcoming KFSC fleets from Discord, with the start time, RSVP state, and a link to the KFSC op. Let members RSVP from Discord. In a follow-up, let authorized commanders create, reschedule, and cancel ops there. Announce changes in the appropriate Discord channel.
