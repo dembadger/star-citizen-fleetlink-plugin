@@ -94,6 +94,8 @@ public sealed partial class PairingClient
                 FleetTelemetryAvailable = settings.TelemetryBase is not null,
                 ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
                 Order = ReadOrder(entry),
+                SquadName = OptionalText(entry, "membership") == "joined" && entry.TryGetProperty("squad", out var squad)
+                    ? OptionalText(squad, "name") : null,
                 SharingRequirementNotice = ReadSharingRequirementNotice(entry),
                 Telemetry = ReadFleetTelemetry(entry),
                 Membership = settings.Membership && entry.TryGetProperty("membership", out var state) &&

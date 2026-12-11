@@ -69,6 +69,7 @@ public sealed record DiscoverableFleet(string Id, string Name)
 {
     public string? Membership { get; init; }
     public FleetOrder? Order { get; init; }
+    public string? SquadName { get; init; }
     public string? SharingRequirementNotice { get; init; }
     public IReadOnlyList<FleetMemberTelemetry> Telemetry { get; init; } = Array.Empty<FleetMemberTelemetry>();
     public bool FleetTelemetryAvailable { get; init; }

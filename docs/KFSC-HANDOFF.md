@@ -137,6 +137,8 @@ Keep KFSC as the source of truth for the schedule and RSVPs. Apply the same flee
 1. **Squad and Command rooms.** Give each opted-in fleet a Discord voice category with one room per squad and a separate Command room. Let fleet members join their assigned squad room. Restrict Command to commanders and designated squad leads. Keep the server and channel configuration per org.
 2. **Command push-to-talk.** Give squad leads a separate push-to-talk binding for Command while they stay connected to their Discord squad room. Use a separate audio path for command traffic so they can hear and answer Command without leaving squad voice. Validate this with two squads and a commander before designing MobiGlass controls.
 
+Keep voice optional and outside the MobiGlass and FleetLink core. Plan a separate voice plugin that can integrate with existing services such as Discord, Mumble, or TeamSpeak. Let the chosen backend handle audio transport and routing. MobiGlass can host status and control bindings without implementing VoIP.
+
 
 ## First KFSC contribution
 
