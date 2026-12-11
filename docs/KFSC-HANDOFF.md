@@ -84,6 +84,14 @@ Both Windows apps will use one shared input library for file discovery, tailing,
 - Enforce the audience on the server. Only admitted members of that fleet can receive its telemetry. Leaving, removal, loss of access, or the fleet ending stops the fleet stream. Keep the member's org-wide choice independent. Fleet-only telemetry must never fall back to the org board.
 - Test with two live fleets and three viewers: a member of the sharing fleet, a member of the other fleet, and a viewer on the org Live board. Only the first should receive fleet-only telemetry, and access should end immediately on removal or fleet closure.
 
+## Future feature: forget a paired device offline
+
+Add **Forget this device locally** to the shared FleetLink plugin and expose it in both Forwarder and MobiGlass. It should stop sharing and discovery for the current pairing, clear the locally stored credential and pairing state, and let the user pair with another server even when the original server is offline.
+
+Show one pairing-removal button. Use **Unpair this device** when the paired server is reachable and **Forget this device locally** when it is unreachable. If the server becomes unavailable during unpairing, offer the local action with confirmation. Before forgetting locally, tell the user that the old server may still list the device and that they can revoke it there when it comes back online. Forgotten pairings must stay forgotten after restarting the app.
+
+**Acceptance test:** Pair to a local KFSC server, stop the server, then forget the device in each host app. Restart the app and pair to another server. When the original server is back, verify its old pairing can be revoked there.
+
 ## Future feature: granular sharing permissions and fleet requirements
 
 Let members choose which categories of telemetry to share by default for each audience. Categories could include location, ship state, player vitals, and selected Game.log events. Keep wallet reporting separately opt-in for the org.
