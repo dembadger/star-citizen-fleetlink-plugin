@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using FleetLink.Core;
 using FleetLink.Core.Wire;
+using FleetLink.Telemetry;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -18,6 +19,35 @@ using Microsoft.Extensions.Logging;
 
 internal static class ForwardingCheck
 {
+    private static async Task CheckStreamReconnect(string address, CancellationToken token)
+    {
+        int prepared = 0;
+        using var connection = new TelemetryConnection(address, _ =>
+        {
+            int attempt = ++prepared;
+            return ValueTask.FromResult(new TelemetryStreamCall(new byte[] { 8, (byte)attempt },
+                new Grpc.Core.Metadata { { "x-fixture-attempt", attempt.ToString() } }));
+        });
+        async IAsyncEnumerable<ReadOnlyMemory<byte>> RawFrames()
+        {
+            await foreach (var frame in connection.ReadRawFramesAsync(token)) yield return frame;
+        }
+        await using var stream = TelemetryDecoder.DecodeFrames(RawFrames(), token).GetAsyncEnumerator(token);
+        Ensure(await stream.MoveNextAsync() && stream.Current.Actor.State.UecBalance == 1,
+            "The shared decoder must skip a malformed payload and keep reading.");
+        Ensure(await stream.MoveNextAsync() && stream.Current.Actor.State.UecBalance == 2 && prepared == 2,
+            "The shared connection must reconnect after a clean stream end and prepare a fresh request.");
+    }
+
+    private static async Task WriteGrpcFrame(HttpContext context, byte[] payload)
+    {
+        byte[] message = new byte[5 + payload.Length];
+        BinaryPrimitives.WriteInt32BigEndian(message.AsSpan(1), payload.Length);
+        payload.CopyTo(message, 5);
+        await context.Response.Body.WriteAsync(message, context.RequestAborted);
+        await context.Response.Body.FlushAsync(context.RequestAborted);
+    }
+
     public static async Task RunAsync()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -34,18 +64,29 @@ internal static class ForwardingCheck
         });
         await using var app = builder.Build();
         app.UseWebSockets();
+        int preparedRequests = 0;
         app.MapPost("/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream", async context =>
         {
             context.Response.ContentType = "application/grpc";
             context.Response.DeclareTrailer("grpc-status");
+            if (context.Request.Headers.TryGetValue("x-fixture-attempt", out var attemptHeader))
+            {
+                int request = Interlocked.Increment(ref preparedRequests);
+                Ensure(attemptHeader == request.ToString(), "Request metadata was not refreshed on reconnect.");
+                using var body = new MemoryStream();
+                await context.Request.Body.CopyToAsync(body, context.RequestAborted);
+                Ensure(body.ToArray().AsSpan(5).SequenceEqual(new byte[] { 8, (byte)request }), "Custom stream request bytes were lost.");
+                await WriteGrpcFrame(context, [0x80]);
+                await WriteGrpcFrame(context, new TelemetryStreamResponse
+                {
+                    Actor = new ActorFrame { State = new ActorState { UecBalance = request } },
+                }.ToByteArray());
+                context.Response.AppendTrailer("grpc-status", "0");
+                return;
+            }
             await foreach (var frame in outgoing.Reader.ReadAllAsync(context.RequestAborted))
             {
-                byte[] protobuf = frame.ToByteArray();
-                byte[] message = new byte[5 + protobuf.Length];
-                BinaryPrimitives.WriteInt32BigEndian(message.AsSpan(1), protobuf.Length);
-                protobuf.CopyTo(message, 5);
-                await context.Response.Body.WriteAsync(message, context.RequestAborted);
-                await context.Response.Body.FlushAsync(context.RequestAborted);
+                await WriteGrpcFrame(context, frame.ToByteArray());
             }
             context.Response.AppendTrailer("grpc-status", "0");
         });
@@ -119,6 +160,7 @@ internal static class ForwardingCheck
                                 .Single(value => new Uri(value).Host == "127.0.0.1");
             var grpcAddress = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
                 .Single(value => new Uri(value).Host == "[::1]");
+            await CheckStreamReconnect(grpcAddress, deadline.Token);
             using var client = new PairingClient();
             var service = await client.DiscoverAsync(address, deadline.Token);
             var member = new PairedMember(service, "Tester", "test-token");
