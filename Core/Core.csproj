@@ -8,9 +8,7 @@
     <InternalsVisibleTo Include="Checks" />
     <ProjectReference Include="../Contracts/Contracts.csproj" PrivateAssets="All" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
-    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <ProjectReference Include="../Telemetry/Telemetry.csproj" />
     <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
-    <PackageReference Include="Grpc.Tools" Version="2.85.0" PrivateAssets="All" />
-    <Protobuf Include="Telemetry/star_citizen.proto" GrpcServices="Client" />
   </ItemGroup>
 </Project>
