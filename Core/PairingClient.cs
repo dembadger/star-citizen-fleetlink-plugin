@@ -99,6 +99,22 @@ public sealed partial class PairingClient : IDisposable
         return new PairedMember(service, Required(body, "userName"), Required(body, "token"));
     }
 
+    internal async Task<bool> IsUnpairEndpointReachableAsync(Service service, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        using var request = new HttpRequestMessage(HttpMethod.Head, service.Unpair);
+        try
+        {
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                .ConfigureAwait(false);
+            // A POST-only endpoint may reply 404 or 405 to the unauthenticated HEAD.
+            return (int)response.StatusCode < 500;
+        }
+        catch (HttpRequestException) { return false; }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return false; }
+    }
+
     public async Task<bool> UnpairAsync(PairedMember member)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, member.Service.Unpair);
