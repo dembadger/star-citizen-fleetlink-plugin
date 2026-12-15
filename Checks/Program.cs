@@ -58,7 +58,7 @@ using var client = new PairingClient(new Handler(async request =>
     if (path == "/manifest")
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new {
             fleetlink = version,
-            fleetDiscovery = discoveryUrl is null ? null : new { protocol = 1, auth = "bearer", url = discoveryUrl, pollIntervalMs = 15000 },
+            fleetDiscovery = discoveryUrl is null ? null : new { protocol = 1, auth = "bearer", url = discoveryUrl, pollIntervalMs = 15000, membership = true },
             service = new { name = "Test fleet", api = "https://api.example" },
             pairing = new { url = "https://api.example/pair", unpairUrl = "https://api.example/unpair",
                 instructions = "Generate your code", code = new { length = 6, alphabet = "ABC234" } }
@@ -69,8 +69,19 @@ using var client = new PairingClient(new Handler(async request =>
             request.Headers.Authorization?.ToString() == "Bearer synthetic-test-credential", "Incorrect fleet discovery request");
         return new HttpResponseMessage(discoveryStatus)
         {
-            Content = JsonContent.Create(new { fleets = new[] { new { id = "example", name = "Test operation" } } })
+            Content = JsonContent.Create(new { fleets = new[] { new { id = "example", name = "Test operation", membership = "joined",
+                missingSharing = new[] { "vitals" },
+                telemetry = new[] { new { name = "Pilot", ship = "ORIG_m80", speed = 45, heading = 92 } },
+                order = new { id = "order-1", text = "Hold position", issuedAt = 1L, acknowledgedAt = (long?)null } } } })
         };
+    }
+    if (path == "/fleets/example/order")
+    {
+        Check(request.Method == HttpMethod.Patch && request.Headers.Authorization?.ToString() ==
+            "Bearer synthetic-test-credential", "Incorrect order acknowledgement request");
+        var json = await request.Content!.ReadFromJsonAsync<JsonElement>();
+        Check(json.GetProperty("id").GetString() == "order-1", "Incorrect acknowledgement ID");
+        return new HttpResponseMessage(HttpStatusCode.OK);
     }
     if (path == "/pair")
     {
@@ -82,6 +93,11 @@ using var client = new PairingClient(new Handler(async request =>
             "AAA222" => new HttpResponseMessage(HttpStatusCode.TooManyRequests),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound)
         };
+    }
+    if (path == "/unpair" && request.Method == HttpMethod.Head)
+    {
+        Check(request.Headers.Authorization is null, "Reachability probe sent a credential");
+        return new HttpResponseMessage(unpairStatus);
     }
     Check(path == "/unpair" && request.Method == HttpMethod.Post &&
         request.Headers.Authorization?.ToString() == "Bearer synthetic-test-credential", "Incorrect unpair request");
@@ -109,6 +125,12 @@ discoveryUrl = "https://api.example/fleets";
 var roster = await FirstFleetUpdateAsync();
 Check(roster.State == FleetDiscoveryState.Available && roster.Fleets.Single().Name == "Test operation",
     "Existing pairing must discover an available fleet");
+var joinedFleet = (await FirstFleetUpdateAsync()).Fleets.Single();
+Check(joinedFleet.SharingRequirementNotice?.Contains("player vitals") == true, "Missing requirements were not surfaced");
+Check(joinedFleet.Order?.Text == "Hold position", "Fleet order was not delivered");
+Check(joinedFleet.Telemetry.Single() == new FleetMemberTelemetry("Pilot", "ORIG_m80", 45, 92), "Fleet readings were not delivered");
+await client.AcknowledgeFleetOrderAsync(member, "example", "order-1", CancellationToken.None);
+Check(calls.Contains("/fleets/example/order"), "Acknowledgement did not reach the fleet endpoint");
 discoveryStatus = HttpStatusCode.Unauthorized;
 var revoked = await FirstFleetUpdateAsync();
 Check(revoked.State == FleetDiscoveryState.PairingRevoked && revoked.Fleets.Count == 0,
@@ -128,13 +150,21 @@ if (OperatingSystem.IsWindows())
         var restored = new PairingStore(path).Load()!;
         Check(restored == member, "Restart did not restore pairing");
         unpairStatus = HttpStatusCode.ServiceUnavailable;
+        Check(!await client.IsUnpairEndpointReachableAsync(restored.Service, CancellationToken.None), "Outage was treated as reachable");
         try { await client.UnpairAsync(restored); throw new Exception("Accepted offline unpair"); }
         catch (HttpRequestException) { Check(store.Load() == member, "Lost pairing during outage"); }
+        unpairStatus = HttpStatusCode.MethodNotAllowed;
+        Check(await client.IsUnpairEndpointReachableAsync(restored.Service, CancellationToken.None), "POST-only endpoint was treated as offline");
         unpairStatus = HttpStatusCode.Unauthorized;
         Check(!await client.UnpairAsync(restored), "Revoked credential");
         unpairStatus = HttpStatusCode.NoContent;
         Check(await client.UnpairAsync(restored), "Successful unpair");
-        store.Clear();
+        using (var localPlugin = new FleetLinkPlugin(path))
+        {
+            Check(localPlugin.LoadPairing() is not null, "Expected saved pairing before forgetting");
+            localPlugin.ForgetPairing();
+            Check(localPlugin.LoadPairing() is null, "Forgotten pairing reloaded");
+        }
         Check(store.Load() == null, "Credential retained");
     }
     finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }

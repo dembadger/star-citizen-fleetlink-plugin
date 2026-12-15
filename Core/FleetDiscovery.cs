@@ -93,6 +93,11 @@ public sealed partial class PairingClient
             {
                 FleetTelemetryAvailable = settings.TelemetryBase is not null,
                 ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
+                Order = ReadOrder(entry),
+                SquadName = OptionalText(entry, "membership") == "joined" && entry.TryGetProperty("squad", out var squad)
+                    ? OptionalText(squad, "name") : null,
+                SharingRequirementNotice = ReadSharingRequirementNotice(entry),
+                Telemetry = ReadFleetTelemetry(entry),
                 Membership = settings.Membership && entry.TryGetProperty("membership", out var state) &&
                     state.ValueKind == JsonValueKind.String ? state.GetString() : null,
             }).ToArray();
@@ -115,6 +120,77 @@ public sealed partial class PairingClient
         response.EnsureSuccessStatusCode();
         var document = await response.Content.ReadFromJsonAsync<JsonElement>(token).ConfigureAwait(false);
         return Required(document, "state");
+    }
+
+    private static IReadOnlyList<FleetMemberTelemetry> ReadFleetTelemetry(JsonElement fleet)
+    {
+        if (!fleet.TryGetProperty("membership", out var membership) || membership.ValueKind != JsonValueKind.String ||
+            membership.GetString() != "joined" || !fleet.TryGetProperty("telemetry", out var telemetry) ||
+            telemetry.ValueKind != JsonValueKind.Array) return Array.Empty<FleetMemberTelemetry>();
+
+        var members = new List<FleetMemberTelemetry>();
+        foreach (var member in telemetry.EnumerateArray())
+        {
+            if (OptionalText(member, "name") is not { Length: > 0 } name) continue;
+            members.Add(new FleetMemberTelemetry(name, OptionalText(member, "ship"),
+                OptionalNumber(member, "speed"), OptionalNumber(member, "heading"), OptionalNumber(member, "health")));
+        }
+        return members;
+    }
+
+    private static string? OptionalText(JsonElement entry, string field) =>
+        entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(field, out var property) &&
+        property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+
+    private static double? OptionalNumber(JsonElement entry, string field) =>
+        entry.TryGetProperty(field, out var property) && property.ValueKind == JsonValueKind.Number &&
+        property.TryGetDouble(out double value) && double.IsFinite(value) ? value : null;
+
+    private static string? ReadSharingRequirementNotice(JsonElement fleet)
+    {
+        if (OptionalText(fleet, "membership") != "joined" ||
+            !fleet.TryGetProperty("missingSharing", out var missing) ||
+            missing.ValueKind != JsonValueKind.Array) return null;
+        var labels = missing.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.String
+            ? value.GetString() switch
+            {
+                "location" => "location and heading",
+                "ship" => "ship and flight readings",
+                "vitals" => "player vitals",
+                "gameLog" => "Game.log events",
+                _ => null
+            }
+            : null).OfType<string>().Distinct().ToArray();
+        return labels.Length == 0 ? null : $"Fleet sharing paused. Review permissions on the fleet page. Required: {string.Join(", ", labels)}.";
+    }
+
+    private static FleetOrder? ReadOrder(JsonElement fleet)
+    {
+        if (!fleet.TryGetProperty("order", out var order) || order.ValueKind != JsonValueKind.Object ||
+            !order.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+            !order.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String ||
+            !order.TryGetProperty("issuedAt", out var issued) || issued.ValueKind != JsonValueKind.Number || !issued.TryGetInt64(out long issuedAt)) return null;
+        long? ackAt = order.TryGetProperty("acknowledgedAt", out var ack) && ack.ValueKind == JsonValueKind.Number &&
+            ack.TryGetInt64(out long value) ? value : null;
+        return new FleetOrder(id.GetString()!, text.GetString()!, issuedAt, ackAt);
+    }
+
+    public async Task AcknowledgeFleetOrderAsync(PairedMember member, string fleetId, string orderId, CancellationToken token)
+    {
+        var fresh = await DiscoverAsync(member.Service.Server.AbsoluteUri, token).ConfigureAwait(false);
+        if (!SameOrigin(member.Service.Api, fresh.Api) || fresh.FleetDiscovery is not { Membership: true } settings)
+            throw new InvalidOperationException("Fleet orders are unavailable on this server.");
+        var url = new UriBuilder(settings.Url)
+        {
+            Path = settings.Url.AbsolutePath.TrimEnd('/') + "/" + Uri.EscapeDataString(fleetId) + "/order",
+        }.Uri;
+        using var request = new HttpRequestMessage(HttpMethod.Patch, url)
+        {
+            Content = JsonContent.Create(new { id = orderId }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", member.Token);
+        using var response = await http.SendAsync(request, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
     }
 
     private static FleetDiscoveryUpdate Empty(FleetDiscoveryState state) => new(state, Array.Empty<DiscoverableFleet>());

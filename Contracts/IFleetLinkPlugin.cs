@@ -17,6 +17,12 @@ public sealed record ServiceIdentity(string Address, string Name, string ApiHost
 public sealed record PairingIdentity(string UserName, ServiceIdentity Service);
 public enum ShareStatus { WaitingForTelemetry, Connecting, Sharing, AnotherSource, Retrying, Disabled, Revoked, FleetEnded }
 
+public interface ILocalPairingPlugin
+{
+    Task<bool> IsPairingServerReachableAsync(CancellationToken cancellationToken);
+    void ForgetPairing();
+}
+
 public interface IGameLogSettingsPlugin
 {
     void SetGameLogFolder(string? folder);
@@ -30,6 +36,15 @@ public interface IWalletSharingPlugin
 public interface IFleetDiscoveryPlugin
 {
     IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken);
+}
+
+public sealed record FleetMemberTelemetry(string Name, string? Ship, double? Speed, double? Heading, double? Health = null);
+
+public sealed record FleetOrder(string Id, string Text, long IssuedAt, long? AcknowledgedAt);
+
+public interface IFleetOrdersPlugin
+{
+    Task AcknowledgeFleetOrderAsync(string fleetId, string orderId, CancellationToken cancellationToken);
 }
 
 public interface IFleetMembershipPlugin
@@ -53,6 +68,10 @@ public interface IFleetArrivalTelemetryPlugin
 public sealed record DiscoverableFleet(string Id, string Name)
 {
     public string? Membership { get; init; }
+    public FleetOrder? Order { get; init; }
+    public string? SquadName { get; init; }
+    public string? SharingRequirementNotice { get; init; }
+    public IReadOnlyList<FleetMemberTelemetry> Telemetry { get; init; } = Array.Empty<FleetMemberTelemetry>();
     public bool FleetTelemetryAvailable { get; init; }
     public bool ConcurrentOrgSharing { get; init; }
     public bool CanShareFleet => FleetTelemetryAvailable && Membership == "joined";
@@ -60,7 +79,7 @@ public sealed record DiscoverableFleet(string Id, string Name)
     public string? MembershipLabel => Membership switch
     {
         "pending" => "Awaiting commander approval",
-        "joined" => "Joined",
+        "joined" => SharingRequirementNotice ?? "Joined",
         "rejected" => "Request rejected",
         "ended" => "Fleet ended",
         _ => null,

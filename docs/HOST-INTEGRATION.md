@@ -83,3 +83,9 @@ The local 0.4.0 parity build adds `IGameLogSettingsPlugin` for selecting a Game.
 If you offer updates, `CheckAsync` looks for the ABI-compatible release asset. After the user accepts, `StageAsync` verifies and stages the asset for activation on restart. Keep the bundled payload as a fallback.
 
 Run the [loopback checks](../Checks/Program.cs), then pair to a local service and stream simulator data. Exercise Start/Pause, reconnect, unpair and shutdown. If you expose fleets or a wallet, check the org and fleet views and verify wallet opt-out clears the report.
+
+### Local game telemetry connection
+
+Both Windows hosts use the FleetLink.Telemetry library for the read-only local gRPC stream. In MobiGlass, start one reader for the process and fan its raw frames out to FleetLink and recording while decoding snapshots for the MFDs. Standalone Forwarder uses its own reader while sharing.
+
+The optional `TelemetryConnection` stream preparation callback runs before each connection attempt. It can supply protobuf request bytes and gRPC headers when the game authorization contract is known. Leave it unset for the existing empty request. Keep any future game passcode credentials separate from FleetLink pairing and out of status messages.

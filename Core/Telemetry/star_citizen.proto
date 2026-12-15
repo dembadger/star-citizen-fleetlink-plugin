@@ -126,15 +126,15 @@ message VehicleFlight {
 
 message VehicleFlightInstruments {
   float speed = 1;
-  float hydrogen_fuel = 2;
+  optional float hydrogen_fuel = 2;
   optional float quantum_fuel = 3;
   optional sc.game.telemetry.v1.Gauge g_meter = 4;
   sc.game.telemetry.v1.VehicleThrusterBoost boost = 5;
   optional float altitude = 6;
-  float radar_altitude = 7;
-  float vertical_speed_indicator = 8;
-  float atmospheric_density = 9;
-  float heading = 10;
+  optional float radar_altitude = 7;
+  optional float vertical_speed_indicator = 8;
+  optional float atmospheric_density = 9;
+  optional float heading = 10;
 }
 
 message VehicleThrusterBoost {
@@ -307,16 +307,16 @@ message ActorVitals {
   sc.game.telemetry.v1.Gauge hunger = 3;
   sc.game.telemetry.v1.Gauge thirst = 4;
   sc.game.telemetry.v1.Gauge body_temperature = 5;
-  float heart_rate = 7;
-  float gravity = 8;
-  float pressure = 9;
-  int32 intoxication_level = 10;
+  optional float heart_rate = 7;
+  optional float gravity = 8;
+  optional float pressure = 9;
+  optional int32 intoxication_level = 10;
   reserved 6;
 }
 
 message ActorEnvironment {
-  float external_temperature = 1;
-  float ambient_radiation_rate = 2;
+  optional float external_temperature = 1;
+  optional float ambient_radiation_rate = 2;
   bool breathable_atmosphere = 3;
 }
 
@@ -415,8 +415,23 @@ message TelemetryStreamResponse {
   WeaponsFrame weapons = 4;
   EventsFrame events = 5;
   ActorFrame actor = 6;
+  ForceFeedbackFrame force_feedback = 7;
+  TurretFrame turret = 8;
+}
+
+message ListTriggerableActionsRequest {}
+
+message TriggerableAction {
+  string action_name = 1;
+  string category = 2;
+  bool holdable = 3;
+}
+
+message ListTriggerableActionsResponse {
+  repeated TriggerableAction actions = 1;
 }
 
 service GameTelemetryService {
   rpc TelemetryStream(TelemetryStreamRequest) returns (stream TelemetryStreamResponse);
+  rpc ListTriggerableActions(ListTriggerableActionsRequest) returns (ListTriggerableActionsResponse);
 }

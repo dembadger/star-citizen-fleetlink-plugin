@@ -1,30 +1,16 @@
 using System.Runtime.CompilerServices;
 using FleetLink.Core.Wire;
-using Grpc.Core;
-using Grpc.Net.Client;
+using FleetLink.Telemetry;
 
 namespace FleetLink.Core;
 
 public static class LocalTelemetry
 {
     public static async IAsyncEnumerable<TelemetryStreamResponse> ReadAsync(
-        [EnumeratorCancellation] CancellationToken cancellationToken, string address = "http://127.0.0.1:2942")
+        [EnumeratorCancellation] CancellationToken cancellationToken, string address = TelemetryConnection.DefaultAddress)
     {
-        using var channel = GrpcChannel.ForAddress(address);
-        var client = new GameTelemetryService.GameTelemetryServiceClient(channel);
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            using var call = client.TelemetryStream(new TelemetryStreamRequest(), cancellationToken: cancellationToken);
-            while (await ReadNextAsync(call.ResponseStream, cancellationToken).ConfigureAwait(false))
-                yield return call.ResponseStream.Current;
-
-            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task<bool> ReadNextAsync(IAsyncStreamReader<TelemetryStreamResponse> stream, CancellationToken token)
-    {
-        try { return await stream.MoveNext(token).ConfigureAwait(false); }
-        catch (RpcException) when (!token.IsCancellationRequested) { return false; }
+        using var connection = new TelemetryConnection(address);
+        await foreach (var payload in connection.ReadRawFramesAsync(cancellationToken).ConfigureAwait(false))
+            if (TelemetryDecoder.TryDecode(payload, out var frame)) yield return frame;
     }
 }
