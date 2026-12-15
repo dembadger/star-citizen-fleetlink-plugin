@@ -52,6 +52,7 @@ internal static class ForwardingCheck
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var outgoing = Channel.CreateUnbounded<TelemetryStreamResponse>();
+        var localStreamsEnded = Channel.CreateUnbounded<bool>();
         var received = Channel.CreateUnbounded<JsonElement>();
         var states = Channel.CreateUnbounded<ForwardingState>();
         var closeAsRevoked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -84,11 +85,16 @@ internal static class ForwardingCheck
                 context.Response.AppendTrailer("grpc-status", "0");
                 return;
             }
-            await foreach (var frame in outgoing.Reader.ReadAllAsync(context.RequestAborted))
+            try
             {
-                await WriteGrpcFrame(context, frame.ToByteArray());
+                await foreach (var frame in outgoing.Reader.ReadAllAsync(context.RequestAborted))
+                    await WriteGrpcFrame(context, frame.ToByteArray());
+                context.Response.AppendTrailer("grpc-status", "0");
             }
-            context.Response.AppendTrailer("grpc-status", "0");
+            finally
+            {
+                localStreamsEnded.Writer.TryWrite(true);
+            }
         });
 
         int attempts = 0;
@@ -222,6 +228,8 @@ internal static class ForwardingCheck
             share.Cancel();
             Ensure((await Message("bye")).GetProperty("reason").GetString() == "paused", "Pause did not send bye");
             await run.WaitAsync(deadline.Token);
+            // Wait until the server-side reader can no longer consume the next session's frame.
+            await localStreamsEnded.Reader.ReadAsync(deadline.Token);
 
             using var resumed = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             var resume = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(resumed.Token, grpcAddress), new StatusQueue(states), () => "quit", resumed.Token);
