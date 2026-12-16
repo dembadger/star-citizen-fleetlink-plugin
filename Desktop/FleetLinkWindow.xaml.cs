@@ -69,6 +69,7 @@ public partial class FleetLinkWindow : Window
         : PreferredSharingFleet is not null ? "Resume fleet sharing"
         : orgSharing is not null ? "Pause org sharing" : "Start org sharing";
 
+    public bool ShowOrderAcknowledgement { get; }
     public bool CanToggleSharing => !stopped && Form.IsEnabled && pairing is not null && Enabled.IsChecked == true;
 
     private void SetSharingStatus(string details)
@@ -82,8 +83,9 @@ public partial class FleetLinkWindow : Window
     }
 
     public FleetLinkWindow(string settingsDirectory, string deviceLabel,
-        Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source, bool embedded, string? gameLogFolder = null)
+        Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source, bool embedded, string? gameLogFolder = null, bool showOrderAcknowledgement = true)
     {
+        ShowOrderAcknowledgement = showOrderAcknowledgement;
         InitializeComponent();
         label = deviceLabel;
         this.source = source;
@@ -488,13 +490,21 @@ public partial class FleetLinkWindow : Window
     public async Task AcknowledgeFleetOrderAsync(string fleetId, string orderId)
     {
         if (plugin is not IFleetOrdersPlugin orders ||
-            AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId)?.Order is not { } order ||
-            order.Id != orderId || order.AcknowledgedAt is not null) return;
+            AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId && entry.Membership == "joined") is not { } fleet)
+            return;
+        var order = fleet.Orders.FirstOrDefault(entry => entry.Id == orderId) ??
+            (fleet.Order?.Id == orderId ? fleet.Order : null);
+        if (order?.CanAcknowledge != true) return;
         await RunAsync(async () =>
         {
             await orders.AcknowledgeFleetOrderAsync(fleetId, order.Id, lifetime.Token);
-            var updated = AvailableFleets.Select(entry => entry.Id == fleetId && entry.Order?.Id == order.Id
-                ? entry with { Order = order with { AcknowledgedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() } }
+            var acknowledgedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var updated = AvailableFleets.Select(entry => entry.Id == fleetId
+                ? entry with
+                {
+                    Order = entry.Order?.Id == orderId ? entry.Order with { AcknowledgedAt = acknowledgedAt } : entry.Order,
+                    Orders = entry.Orders.Select(item => item.Id == orderId ? item with { AcknowledgedAt = acknowledgedAt } : item).ToArray()
+                }
                 : entry).ToArray();
             ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
         });

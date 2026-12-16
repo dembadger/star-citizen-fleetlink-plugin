@@ -3,7 +3,7 @@ namespace FleetLink.Contracts;
 // The hosts bundle this contract. Increment AbiVersion when changing the interface or its data types.
 public interface IFleetLinkPlugin : IDisposable
 {
-    const int AbiVersion = 2;
+    const int AbiVersion = 3;
 
     PairingIdentity? LoadPairing();
     Task<ServiceIdentity> DiscoverAsync(string address);
@@ -40,7 +40,12 @@ public interface IFleetDiscoveryPlugin
 
 public sealed record FleetMemberTelemetry(string Name, string? Ship, double? Speed, double? Heading, double? Health = null);
 
-public sealed record FleetOrder(string Id, string Text, long IssuedAt, long? AcknowledgedAt);
+public sealed record FleetOrder(string Id, string Text, long IssuedAt, long? AcknowledgedAt)
+{
+    public string Scope { get; init; } = "individual";
+    public bool RequiresAcknowledgement { get; init; } = true;
+    public bool CanAcknowledge => RequiresAcknowledgement && AcknowledgedAt is null;
+}
 
 public interface IFleetOrdersPlugin
 {
@@ -69,6 +74,7 @@ public sealed record DiscoverableFleet(string Id, string Name)
 {
     public string? Membership { get; init; }
     public FleetOrder? Order { get; init; }
+    public IReadOnlyList<FleetOrder> Orders { get; init; } = Array.Empty<FleetOrder>();
     public string? SquadName { get; init; }
     public string? SharingRequirementNotice { get; init; }
     public IReadOnlyList<FleetMemberTelemetry> Telemetry { get; init; } = Array.Empty<FleetMemberTelemetry>();

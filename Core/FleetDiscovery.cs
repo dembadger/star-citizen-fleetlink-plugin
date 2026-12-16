@@ -93,7 +93,8 @@ public sealed partial class PairingClient
             {
                 FleetTelemetryAvailable = settings.TelemetryBase is not null,
                 ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
-                Order = ReadOrder(entry),
+                Order = entry.TryGetProperty("order", out var order) ? ReadOrder(order) : null,
+                Orders = ReadOrders(entry),
                 SquadName = OptionalText(entry, "membership") == "joined" && entry.TryGetProperty("squad", out var squad)
                     ? OptionalText(squad, "name") : null,
                 SharingRequirementNotice = ReadSharingRequirementNotice(entry),
@@ -164,15 +165,27 @@ public sealed partial class PairingClient
         return labels.Length == 0 ? null : $"Fleet sharing paused. Review permissions on the fleet page. Required: {string.Join(", ", labels)}.";
     }
 
-    private static FleetOrder? ReadOrder(JsonElement fleet)
+    private static IReadOnlyList<FleetOrder> ReadOrders(JsonElement fleet)
     {
-        if (!fleet.TryGetProperty("order", out var order) || order.ValueKind != JsonValueKind.Object ||
+        if (fleet.TryGetProperty("orders", out var orders) && orders.ValueKind == JsonValueKind.Array)
+            return orders.EnumerateArray().Select(ReadOrder).OfType<FleetOrder>().ToArray();
+        return fleet.TryGetProperty("order", out var order) && ReadOrder(order) is { } legacy ? [legacy] : [];
+    }
+
+    private static FleetOrder? ReadOrder(JsonElement order)
+    {
+        if (order.ValueKind != JsonValueKind.Object ||
             !order.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
             !order.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String ||
             !order.TryGetProperty("issuedAt", out var issued) || issued.ValueKind != JsonValueKind.Number || !issued.TryGetInt64(out long issuedAt)) return null;
         long? ackAt = order.TryGetProperty("acknowledgedAt", out var ack) && ack.ValueKind == JsonValueKind.Number &&
             ack.TryGetInt64(out long value) ? value : null;
-        return new FleetOrder(id.GetString()!, text.GetString()!, issuedAt, ackAt);
+        return new FleetOrder(id.GetString()!, text.GetString()!, issuedAt, ackAt)
+        {
+            Scope = OptionalText(order, "scope") is "fleet" or "squad" ? OptionalText(order, "scope")! : "individual",
+            RequiresAcknowledgement = !order.TryGetProperty("requiresAcknowledgement", out var required) ||
+                required.ValueKind != JsonValueKind.False
+        };
     }
 
     public async Task AcknowledgeFleetOrderAsync(PairedMember member, string fleetId, string orderId, CancellationToken token)

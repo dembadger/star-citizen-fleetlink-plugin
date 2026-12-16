@@ -61,7 +61,10 @@
                        <Setter Property="Content" Value="Acknowledged"/>
                        <Setter Property="IsEnabled" Value="False"/>
                        <Style.Triggers>
-                         <DataTrigger Binding="{Binding Order.AcknowledgedAt}" Value="{x:Null}">
+                         <DataTrigger Binding="{Binding ShowOrderAcknowledgement, RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
+                           <Setter Property="Visibility" Value="Collapsed"/>
+                         </DataTrigger>
+                         <DataTrigger Binding="{Binding Order.CanAcknowledge}" Value="True">
                            <Setter Property="Content" Value="Acknowledge"/>
                            <Setter Property="IsEnabled" Value="True"/>
                          </DataTrigger>
