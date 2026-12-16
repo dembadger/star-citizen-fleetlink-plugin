@@ -3,7 +3,7 @@ namespace FleetLink.Contracts;
 // The hosts bundle this contract. Increment AbiVersion when changing the interface or its data types.
 public interface IFleetLinkPlugin : IDisposable
 {
-    const int AbiVersion = 3;
+    const int AbiVersion = 4;
 
     PairingIdentity? LoadPairing();
     Task<ServiceIdentity> DiscoverAsync(string address);
@@ -38,7 +38,33 @@ public interface IFleetDiscoveryPlugin
     IAsyncEnumerable<FleetDiscoveryUpdate> WatchFleetsAsync(CancellationToken cancellationToken);
 }
 
-public sealed record FleetMemberTelemetry(string Name, string? Ship, double? Speed, double? Heading, double? Health = null);
+public sealed record FleetMemberTelemetry(string Name, string? Ship, double? Speed, double? Heading, double? Health = null)
+{
+    public string? Status { get; init; }
+    public string? Role { get; init; }
+    public double? Hull { get; init; }
+    public double? Shields { get; init; }
+    public bool IsVip { get; init; }
+    public bool IsCritical => Status is "downed" or "dead";
+
+    public string Format(string? shipName = null)
+    {
+        var condition = Status switch
+        {
+            "downed" => "Down",
+            "dead" => "Dead",
+            _ when Health is < 0.75 => "Injured",
+            _ => null
+        };
+        var person = string.Join(" · ", new[] { Name.ReplaceLineEndings(" "), condition, Health is double hp ? $"HP {hp:P0}" : "HP —" }
+            .OfType<string>());
+        var vehicle = string.Join(" · ", new[] { (shipName ?? Ship)?.ReplaceLineEndings(" "), Role,
+            Speed is double speed ? $"{speed:0} m/s" : null, Heading is double heading ? $"{heading:000}°" : null,
+            Hull is double hull ? $"Hull {hull:P0}" : null, Shields is double shields ? $"Shields {shields:P0}" : null }
+            .Where(value => !string.IsNullOrWhiteSpace(value)));
+        return vehicle.Length == 0 ? person : $"{person} │ {vehicle}";
+    }
+}
 
 public sealed record FleetOrder(string Id, string Text, long IssuedAt, long? AcknowledgedAt)
 {
@@ -76,6 +102,7 @@ public sealed record DiscoverableFleet(string Id, string Name)
     public FleetOrder? Order { get; init; }
     public IReadOnlyList<FleetOrder> Orders { get; init; } = Array.Empty<FleetOrder>();
     public string? SquadName { get; init; }
+    public bool IsVip { get; init; }
     public string? SharingRequirementNotice { get; init; }
     public IReadOnlyList<FleetMemberTelemetry> Telemetry { get; init; } = Array.Empty<FleetMemberTelemetry>();
     public bool FleetTelemetryAvailable { get; init; }

@@ -95,6 +95,7 @@ public sealed partial class PairingClient
                 ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
                 Order = entry.TryGetProperty("order", out var order) ? ReadOrder(order) : null,
                 Orders = ReadOrders(entry),
+                IsVip = entry.TryGetProperty("vip", out var vip) && vip.ValueKind == JsonValueKind.True,
                 SquadName = OptionalText(entry, "membership") == "joined" && entry.TryGetProperty("squad", out var squad)
                     ? OptionalText(squad, "name") : null,
                 SharingRequirementNotice = ReadSharingRequirementNotice(entry),
@@ -134,7 +135,14 @@ public sealed partial class PairingClient
         {
             if (OptionalText(member, "name") is not { Length: > 0 } name) continue;
             members.Add(new FleetMemberTelemetry(name, OptionalText(member, "ship"),
-                OptionalNumber(member, "speed"), OptionalNumber(member, "heading"), OptionalNumber(member, "health")));
+                OptionalNumber(member, "speed"), OptionalNumber(member, "heading"), OptionalNumber(member, "health"))
+            {
+                Status = OptionalText(member, "status"),
+                Role = OptionalText(member, "role"),
+                Hull = OptionalNumber(member, "hull"),
+                Shields = OptionalNumber(member, "shields"),
+                IsVip = member.TryGetProperty("vip", out var vip) && vip.ValueKind == JsonValueKind.True,
+            });
         }
         return members;
     }
