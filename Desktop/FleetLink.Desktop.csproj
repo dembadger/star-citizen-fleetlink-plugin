@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><UseWPF>true</UseWPF></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../PluginHost/PluginHost.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../PluginHost/PluginHost.csproj" /><ProjectReference Include="../Telemetry/Telemetry.csproj" /></ItemGroup>
 </Project>

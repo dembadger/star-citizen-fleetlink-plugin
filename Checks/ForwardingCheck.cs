@@ -39,6 +39,29 @@ internal static class ForwardingCheck
             "The shared connection must reconnect after a clean stream end and prepare a fresh request.");
     }
 
+    private static async Task CheckPassphrase(string address, CancellationToken token)
+    {
+        int prompts = 0;
+        var session = new TelemetryPassphraseSession((rejected, _) =>
+        {
+            prompts++;
+            Ensure(rejected == (prompts == 2), "Only the rejected passphrase should trigger a replacement prompt");
+            return Task.FromResult<string?>(prompts == 1 ? "fixture-one" : "fixture-two");
+        });
+        TelemetryConnection Connect(string mode) => new(address, _ => ValueTask.FromResult(
+            new TelemetryStreamCall(Headers: new Grpc.Core.Metadata { { "x-fixture-auth", mode } })), session);
+
+        using (var legacy = Connect("legacy"))
+        await using (var legacyFrames = legacy.ReadRawFramesAsync(token).GetAsyncEnumerator(token))
+        {
+            Ensure(await legacyFrames.MoveNextAsync() && prompts == 0, "LIVE and simulator streams must remain anonymous");
+        }
+        using var ptu = Connect("ptu");
+        await using var frames = ptu.ReadRawFramesAsync(token).GetAsyncEnumerator(token);
+        Ensure(await frames.MoveNextAsync() && prompts == 1, "PTU must prompt after authentication is requested");
+        Ensure(await frames.MoveNextAsync() && prompts == 2, "A regenerated PTU passphrase must prompt for its replacement");
+    }
+
     private static async Task WriteGrpcFrame(HttpContext context, byte[] payload)
     {
         byte[] message = new byte[5 + payload.Length];
@@ -50,7 +73,7 @@ internal static class ForwardingCheck
 
     public static async Task RunAsync()
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var outgoing = Channel.CreateUnbounded<TelemetryStreamResponse>();
         var localStreamsEnded = Channel.CreateUnbounded<bool>();
         var received = Channel.CreateUnbounded<JsonElement>();
@@ -66,10 +89,26 @@ internal static class ForwardingCheck
         await using var app = builder.Build();
         app.UseWebSockets();
         int preparedRequests = 0;
+        int authenticatedStreams = 0;
         app.MapPost("/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream", async context =>
         {
             context.Response.ContentType = "application/grpc";
             context.Response.DeclareTrailer("grpc-status");
+            if (context.Request.Headers.TryGetValue("x-fixture-auth", out var mode))
+            {
+                var supplied = context.Request.Headers.Authorization.ToString();
+                if (mode == "legacy") Ensure(supplied == "", "Anonymous stream received a passphrase");
+                if (mode == "ptu" && supplied != (authenticatedStreams == 0 ? "Bearer fixture-one" : "Bearer fixture-two"))
+                {
+                    context.Response.AppendTrailer("grpc-status", "16");
+                    return;
+                }
+                if (mode == "ptu") authenticatedStreams++;
+                await WriteGrpcFrame(context, new TelemetryStreamResponse().ToByteArray());
+                context.Response.AppendTrailer("grpc-status", "0");
+                return;
+            }
+
             if (context.Request.Headers.TryGetValue("x-fixture-attempt", out var attemptHeader))
             {
                 int request = Interlocked.Increment(ref preparedRequests);
@@ -167,6 +206,7 @@ internal static class ForwardingCheck
             var grpcAddress = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
                 .Single(value => new Uri(value).Host == "[::1]");
             await CheckStreamReconnect(grpcAddress, deadline.Token);
+            await CheckPassphrase(grpcAddress, deadline.Token);
             using var client = new PairingClient();
             var service = await client.DiscoverAsync(address, deadline.Token);
             var member = new PairedMember(service, "Tester", "test-token");
