@@ -22,6 +22,7 @@ public sealed class TelemetryConnection : IDisposable
     private readonly GameTelemetryService.GameTelemetryServiceClient _client;
     private readonly Func<CancellationToken, ValueTask<TelemetryStreamCall>>? _prepareStream;
     private readonly string _authority;
+    private readonly TelemetryPassphraseSession? _passphrases;
     private int _reading;
     private int _disposed;
 
@@ -29,9 +30,12 @@ public sealed class TelemetryConnection : IDisposable
     public event Action? StreamEnded;
 
     public TelemetryConnection(string address = DefaultAddress,
-        Func<CancellationToken, ValueTask<TelemetryStreamCall>>? prepareStream = null)
+        Func<CancellationToken, ValueTask<TelemetryStreamCall>>? prepareStream = null,
+        TelemetryPassphraseSession? passphrases = null)
     {
-        _authority = new Uri(address).Authority;
+        var endpoint = new Uri(address);
+        _authority = endpoint.Authority;
+        _passphrases = endpoint.IsLoopback ? passphrases : null;
         _channel = GrpcChannel.ForAddress(address);
         _client = new(_channel);
         _prepareStream = prepareStream;
@@ -53,12 +57,14 @@ public sealed class TelemetryConnection : IDisposable
             throw new InvalidOperationException("This telemetry connection already has a stream reader.");
 
         var delay = MinimumRetry;
+        string? passphrase = null;
+        bool dismissed = false;
         try
         {
             while (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
             {
                 StatusChanged?.Invoke($"Connecting to telemetry at {_authority}…");
-                var (call, error) = await OpenAsync(token).ConfigureAwait(false);
+                var (call, error) = await OpenAsync(passphrase, token).ConfigureAwait(false);
                 using (call)
                 {
                     bool receivedData = false;
@@ -73,6 +79,8 @@ public sealed class TelemetryConnection : IDisposable
                             if (!receivedData)
                             {
                                 receivedData = true;
+                                if (passphrase is not null && _passphrases is not null && !token.IsCancellationRequested)
+                                    await _passphrases.MarkAcceptedAsync(passphrase, token).ConfigureAwait(false);
                                 delay = MinimumRetry;
                                 StatusChanged?.Invoke("Streaming telemetry");
                             }
@@ -83,9 +91,27 @@ public sealed class TelemetryConnection : IDisposable
 
                 StreamEnded?.Invoke();
                 if (token.IsCancellationRequested || Volatile.Read(ref _disposed) != 0) break;
-                StatusChanged?.Invoke(error is null
-                    ? "Telemetry stream ended · retrying"
-                    : $"Telemetry unavailable · retrying ({error})");
+                if (_passphrases is not null && error is (nameof(StatusCode.Unauthenticated) or nameof(StatusCode.PermissionDenied)))
+                {
+                    if (!dismissed)
+                    {
+                        StatusChanged?.Invoke(passphrase is null ? "Game telemetry passphrase required" : "Game telemetry passphrase rejected");
+                        var next = await _passphrases.RequestAsync(passphrase, token).ConfigureAwait(false);
+                        if (token.IsCancellationRequested) break;
+                        passphrase = next;
+                        dismissed = next is null;
+                        if (!dismissed) continue;
+                    }
+                    StatusChanged?.Invoke("Telemetry is waiting for a game passphrase · reconnect to try again");
+                }
+                else
+                {
+                    passphrase = null;
+                    dismissed = false;
+                    StatusChanged?.Invoke(error is null
+                        ? "Telemetry stream ended · retrying"
+                        : $"Telemetry unavailable · retrying ({error})");
+                }
                 try { await Task.Delay(delay, token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
                 delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, MaximumRetry.TotalSeconds));
@@ -98,13 +124,22 @@ public sealed class TelemetryConnection : IDisposable
         }
     }
 
-    private async ValueTask<(AsyncServerStreamingCall<byte[]>? Call, string? Error)> OpenAsync(CancellationToken token)
+    private async ValueTask<(AsyncServerStreamingCall<byte[]>? Call, string? Error)> OpenAsync(string? passphrase, CancellationToken token)
     {
         try
         {
             var request = _prepareStream is null ? new TelemetryStreamCall() : await _prepareStream(token).ConfigureAwait(false);
+            var headers = request.Headers;
+            if (passphrase is not null)
+            {
+                headers = new Metadata();
+                if (request.Headers is not null)
+                    foreach (var entry in request.Headers)
+                        if (!string.Equals(entry.Key, "authorization", StringComparison.OrdinalIgnoreCase)) headers.Add(entry);
+                headers.Add("authorization", "Bearer " + passphrase);
+            }
             var call = _channel.CreateCallInvoker().AsyncServerStreamingCall(StreamMethod, null,
-                new CallOptions(headers: request.Headers, cancellationToken: token), request.Request.ToArray());
+                new CallOptions(headers: headers, cancellationToken: token), request.Request.ToArray());
             return (call, null);
         }
         catch (Exception error)

@@ -51,6 +51,10 @@ public partial class FleetLinkWindow : Window
     private string? autoShareFleetId;
     private string? activeFleetId;
     private string? preferredFleetId;
+    private readonly string sharingIntentPath;
+    private SharingIntent? restoreSharing;
+    private bool activeFleetAllowsOrg;
+    private sealed record SharingIntent(string Server, string Member, bool Org, string? Fleet);
     private bool awaitingAudience;
     private bool switchingAudience;
 
@@ -69,27 +73,39 @@ public partial class FleetLinkWindow : Window
         : PreferredSharingFleet is not null ? "Resume fleet sharing"
         : orgSharing is not null ? "Pause org sharing" : "Start org sharing";
 
+    public bool ShowOrderAcknowledgement { get; }
     public bool CanToggleSharing => !stopped && Form.IsEnabled && pairing is not null && Enabled.IsChecked == true;
 
     private void SetSharingStatus(string details)
     {
         SharingStatus.Text = details;
-        Share.Content = SharingButtonText;
+        UpdateSharingButtons();
         ShareOrg.IsChecked = orgSharing is not null;
-        ShareOrg.IsEnabled = activeFleetId is null ||
-            AvailableFleets.Any(fleet => fleet.Id == activeFleetId && fleet.ConcurrentOrgSharing);
         SharingStatusChanged?.Invoke();
     }
 
-    public FleetLinkWindow(string settingsDirectory, string deviceLabel,
-        Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source, bool embedded, string? gameLogFolder = null)
+    private bool CanStartOrgSharing => activeFleetId is null || activeFleetAllowsOrg;
+
+    private void UpdateSharingButtons()
     {
+        Share.Content = orgSharing is null ? "Start org sharing" : "Pause org sharing";
+        Share.IsEnabled = ShareOrg.IsEnabled = CanStartOrgSharing || orgSharing is not null;
+        ShareFleet.Content = fleetSharing is null ? "Resume fleet sharing" : "Stop sharing & leave fleet";
+        ShareFleet.Visibility = fleetSharing is not null || PreferredSharingFleet is not null
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public FleetLinkWindow(string settingsDirectory, string deviceLabel,
+        Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source, bool embedded, string? gameLogFolder = null, bool showOrderAcknowledgement = true)
+    {
+        ShowOrderAcknowledgement = showOrderAcknowledgement;
         InitializeComponent();
         label = deviceLabel;
         this.source = source;
         this.embedded = embedded;
         disabledPath = Path.Combine(settingsDirectory, "disabled");
         fleetAlertsPath = Path.Combine(settingsDirectory, "fleet-alerts");
+        sharingIntentPath = Path.Combine(settingsDirectory, "sharing-intent.json");
         FleetAlerts.IsChecked = File.Exists(fleetAlertsPath);
         runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 5, 3));
         plugin = runtime.Open(Path.Combine(settingsDirectory, "pair.dat"));
@@ -113,7 +129,32 @@ public partial class FleetLinkWindow : Window
             : $"FleetLink {runtime.ActiveVersion}";
         checks = CheckUpdatesAsync();
         pairingReachability = WatchPairingReachabilityAsync();
+        if (pairing is not null && Enabled.IsChecked == true)
+        {
+            try
+            {
+                var saved = JsonSerializer.Deserialize<SharingIntent>(File.ReadAllText(sharingIntentPath));
+                if (saved is not null && saved.Server == pairing.Service.Address && saved.Member == pairing.UserName)
+                {
+                    if (saved.Fleet is null && saved.Org) StartSharing(null);
+                    else restoreSharing = saved;
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+        }
         StartFleetWatch();
+    }
+
+    private void SaveSharingIntent()
+    {
+        if (stopped) return;
+        try
+        {
+            if (pairing is null || !IsSharingRequested) File.Delete(sharingIntentPath);
+            else File.WriteAllText(sharingIntentPath, JsonSerializer.Serialize(new SharingIntent(
+                pairing.Service.Address, pairing.UserName, orgSharing is not null, activeFleetId)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     public async Task StopAsync()
@@ -215,8 +256,10 @@ public partial class FleetLinkWindow : Window
             if (Enabled.IsChecked == true) File.Delete(disabledPath);
             else
             {
+                restoreSharing = null;
                 await StopFleetWatchAsync();
                 await PauseAsync("paused");
+                SaveSharingIntent();
                 Directory.CreateDirectory(Path.GetDirectoryName(disabledPath)!);
                 File.WriteAllText(disabledPath, "");
             }
@@ -242,6 +285,8 @@ public partial class FleetLinkWindow : Window
         var code = Code.Password;
         Code.Clear();
         pairing = await plugin.PairAsync(code, label);
+        restoreSharing = null;
+        SaveSharingIntent();
         pairingServerOffline = false;
         Display();
         StartFleetWatch();
@@ -302,6 +347,8 @@ public partial class FleetLinkWindow : Window
 
             if (forget) local!.ForgetPairing();
             pairing = null;
+            restoreSharing = null;
+            SaveSharingIntent();
             service = null;
             pairingServerOffline = false;
             preferredFleetId = null;
@@ -313,6 +360,8 @@ public partial class FleetLinkWindow : Window
     });
 
     private async void ToggleShare(object sender, RoutedEventArgs e) => await ToggleSharingAsync();
+
+    private async void ToggleOrgButton(object sender, RoutedEventArgs e) => await SetOrgSharingAsync(orgSharing is null);
 
     public async Task ToggleSharingAsync()
     {
@@ -351,9 +400,11 @@ public partial class FleetLinkWindow : Window
         finally { awaitingAudience = false; }
     }
 
-    private async void ToggleOrgSharing(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private async void ToggleOrgSharing(object sender, RoutedEventArgs e) => await SetOrgSharingAsync(ShareOrg.IsChecked == true);
+
+    private Task SetOrgSharingAsync(bool enabled) => RunAsync(async () =>
     {
-        if (ShareOrg.IsChecked != true) await StopChannelAsync(orgSharing, "paused");
+        if (!enabled) await StopChannelAsync(orgSharing, "paused");
         else StartSharing(null);
         RefreshSharingStatus();
     });
@@ -375,7 +426,7 @@ public partial class FleetLinkWindow : Window
         if (stopped || pairing is null || Enabled.IsChecked != true) return;
         if (fleet is null)
         {
-            if (orgSharing is not null || (activeFleetId is not null && !ShareOrg.IsEnabled)) return;
+            if (orgSharing is not null || !CanStartOrgSharing) return;
         }
         else if (fleetSharing is not null || plugin is not IFleetTelemetryPlugin) return;
 
@@ -385,7 +436,9 @@ public partial class FleetLinkWindow : Window
         {
             fleetSharing = run;
             activeFleetId = preferredFleetId = fleet.Id;
+            activeFleetAllowsOrg = fleet.ConcurrentOrgSharing;
         }
+        SaveSharingIntent();
         Status.Text = "";
         run.Completion = RunSharingAsync(run, fleet);
     }
@@ -401,6 +454,8 @@ public partial class FleetLinkWindow : Window
             if (state == ShareStatus.Revoked)
             {
                 pairing = null;
+                restoreSharing = null;
+                SaveSharingIntent();
                 service = null;
                 discoveryCancellation?.Cancel();
                 orgSharing?.Cancellation.Cancel();
@@ -450,7 +505,9 @@ public partial class FleetLinkWindow : Window
                 fleetArrivals = null;
                 fleetSharing = null;
                 activeFleetId = null;
+                activeFleetAllowsOrg = false;
             }
+            SaveSharingIntent();
             run.Cancellation.Dispose();
             RefreshSharingStatus();
         }
@@ -488,13 +545,21 @@ public partial class FleetLinkWindow : Window
     public async Task AcknowledgeFleetOrderAsync(string fleetId, string orderId)
     {
         if (plugin is not IFleetOrdersPlugin orders ||
-            AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId)?.Order is not { } order ||
-            order.Id != orderId || order.AcknowledgedAt is not null) return;
+            AvailableFleets.FirstOrDefault(entry => entry.Id == fleetId && entry.Membership == "joined") is not { } fleet)
+            return;
+        var order = fleet.Orders.FirstOrDefault(entry => entry.Id == orderId) ??
+            (fleet.Order?.Id == orderId ? fleet.Order : null);
+        if (order?.CanAcknowledge != true) return;
         await RunAsync(async () =>
         {
             await orders.AcknowledgeFleetOrderAsync(fleetId, order.Id, lifetime.Token);
-            var updated = AvailableFleets.Select(entry => entry.Id == fleetId && entry.Order?.Id == order.Id
-                ? entry with { Order = order with { AcknowledgedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() } }
+            var acknowledgedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var updated = AvailableFleets.Select(entry => entry.Id == fleetId
+                ? entry with
+                {
+                    Order = entry.Order?.Id == orderId ? entry.Order with { AcknowledgedAt = acknowledgedAt } : entry.Order,
+                    Orders = entry.Orders.Select(item => item.Id == orderId ? item with { AcknowledgedAt = acknowledgedAt } : item).ToArray()
+                }
                 : entry).ToArray();
             ShowFleets(new FleetDiscoveryUpdate(FleetDiscoveryState.Available, updated));
         });
@@ -664,7 +729,7 @@ public partial class FleetLinkWindow : Window
         discoveryCancellation?.Cancel();
         if (discoveryTask is not null) await discoveryTask;
         AvailableFleets = Array.Empty<DiscoverableFleet>();
-        Share.Content = SharingButtonText;
+        UpdateSharingButtons();
         Fleets.ItemsSource = AvailableFleets;
         FleetStatus.Text = "";
         FleetListChanged?.Invoke();
@@ -673,6 +738,8 @@ public partial class FleetLinkWindow : Window
     private void ShowFleets(FleetDiscoveryUpdate update)
     {
         AvailableFleets = update.Fleets;
+        if (AvailableFleets.FirstOrDefault(fleet => fleet.Id == activeFleetId) is { } activeFleet)
+            activeFleetAllowsOrg = activeFleet.ConcurrentOrgSharing;
         RefreshSharingStatus();
         Fleets.ItemsSource = AvailableFleets;
         FleetStatus.Text = update.State switch
@@ -686,6 +753,14 @@ public partial class FleetLinkWindow : Window
         FleetListChanged?.Invoke();
 
         if (update.State != FleetDiscoveryState.Available) return;
+        if (restoreSharing is { } saved)
+        {
+            restoreSharing = null;
+            if (AvailableFleets.FirstOrDefault(fleet => fleet.Id == saved.Fleet && fleet.CanShareFleet) is { } previous)
+                StartSharing(previous);
+            if (saved.Org) StartSharing(null);
+            SaveSharingIntent();
+        }
         if (activeFleetId is { } active && !AvailableFleets.Any(fleet => fleet.Id == active && fleet.CanShareFleet))
             _ = StopChannelAsync(fleetSharing, "paused");
         if (autoShareFleetId is not { } pending)

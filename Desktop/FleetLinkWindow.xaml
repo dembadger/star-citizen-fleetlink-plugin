@@ -61,7 +61,10 @@
                        <Setter Property="Content" Value="Acknowledged"/>
                        <Setter Property="IsEnabled" Value="False"/>
                        <Style.Triggers>
-                         <DataTrigger Binding="{Binding Order.AcknowledgedAt}" Value="{x:Null}">
+                         <DataTrigger Binding="{Binding ShowOrderAcknowledgement, RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
+                           <Setter Property="Visibility" Value="Collapsed"/>
+                         </DataTrigger>
+                         <DataTrigger Binding="{Binding Order.CanAcknowledge}" Value="True">
                            <Setter Property="Content" Value="Acknowledge"/>
                            <Setter Property="IsEnabled" Value="True"/>
                          </DataTrigger>
@@ -90,7 +93,8 @@
      <TextBlock Text="Sharing continues with this window closed." TextWrapping="Wrap" Margin="0,6,0,0"/>
      <TextBlock x:Name="SharingStatus" TextWrapping="Wrap" Margin="0,6"/>
      <WrapPanel>
-      <Button x:Name="Share" Content="Start org sharing" Margin="0,0,6,0" Padding="12,4" Click="ToggleShare"/>
+      <Button x:Name="Share" Content="Start org sharing" Margin="0,0,6,0" Padding="12,4" Click="ToggleOrgButton"/>
+      <Button x:Name="ShareFleet" Content="Resume fleet sharing" Visibility="Collapsed" Margin="0,0,6,0" Padding="12,4" Click="ToggleShare"/>
       <Button x:Name="RemovePairing" Content="Unpair this device" Padding="12,4" Click="Unpair"/>
      </WrapPanel>
     </StackPanel>
