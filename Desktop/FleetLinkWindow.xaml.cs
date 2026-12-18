@@ -10,6 +10,19 @@ using FleetLink.PluginHost;
 
 namespace FleetLink.Desktop;
 
+/// <summary>Sharing at a glance, for host apps (a tray icon, say). The details are in <see cref="FleetLinkWindow.SharingDetails"/>.</summary>
+public enum HostSharingState
+{
+    /// <summary>Not sharing: unpaired, disabled or paused.</summary>
+    Off,
+    /// <summary>Sharing is on and waiting for the game's telemetry.</summary>
+    Waiting,
+    Connecting,
+    Sharing,
+    /// <summary>Sharing is on but something needs a look: interrupted, refused, or another app is sharing.</summary>
+    Attention
+}
+
 public partial class FleetLinkWindow : Window
 {
     private readonly PluginRuntime runtime;
@@ -39,6 +52,7 @@ public partial class FleetLinkWindow : Window
         public Task Completion = Task.CompletedTask;
         public string StopReason = "paused";
         public string Status = "";
+        public HostSharingState State = HostSharingState.Waiting;
     }
 
     private ShareRun? orgSharing;
@@ -61,6 +75,20 @@ public partial class FleetLinkWindow : Window
     public event Action? UpdateAvailable;
     public event Action? SharingStatusChanged;
     public string SharingDetails => SharingStatus.Text;
+    public bool IsPaired => pairing is not null;
+    public string? PairedServiceName => pairing?.Service.Name;
+
+    public HostSharingState SharingState
+    {
+        get
+        {
+            if (stopped || pairing is null || Enabled.IsChecked != true || !IsSharingRequested) return HostSharingState.Off;
+            var states = new[] { orgSharing?.State, fleetSharing?.State }.OfType<HostSharingState>().ToArray();
+            foreach (var state in new[] { HostSharingState.Sharing, HostSharingState.Attention, HostSharingState.Connecting })
+                if (states.Contains(state)) return state;
+            return HostSharingState.Waiting;
+        }
+    }
     public bool IsSharingRequested => orgSharing is not null || fleetSharing is not null;
     public string FleetDiscoveryStatus => FleetStatus.Text;
     public bool CanCheckLiveFleets => CanToggleSharing && plugin is IFleetDiscoveryPlugin;
@@ -321,7 +349,10 @@ public partial class FleetLinkWindow : Window
         "Forget this device locally", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
         == MessageBoxResult.Yes;
 
-    private async void Unpair(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private async void Unpair(object sender, RoutedEventArgs e) => await UnpairAsync();
+
+    /// <summary>Unpairs this device, as the Unpair button does. Check <see cref="IsPaired"/> afterwards: failures show in the window.</summary>
+    public Task UnpairAsync() => RunAsync(async () =>
     {
         if (pairing is null) return;
         var local = plugin as ILocalPairingPlugin;
@@ -447,6 +478,7 @@ public partial class FleetLinkWindow : Window
     {
         var audience = fleet?.Name ?? "the org";
         run.Status = $"Waiting for telemetry for {audience}…";
+        run.State = HostSharingState.Waiting;
         RefreshSharingStatus();
         var progress = new Progress<ShareStatus>(state =>
         {
@@ -474,6 +506,13 @@ public partial class FleetLinkWindow : Window
                 ShareStatus.AnotherSource => "Another app is sharing for this member. Waiting to retry…",
                 ShareStatus.Disabled => "The server has disabled frame sharing.",
                 _ => $"Connection to {audience} interrupted. Retrying…"
+            };
+            run.State = state switch
+            {
+                ShareStatus.WaitingForTelemetry or ShareStatus.FleetEnded => HostSharingState.Waiting,
+                ShareStatus.Connecting => HostSharingState.Connecting,
+                ShareStatus.Sharing => HostSharingState.Sharing,
+                _ => HostSharingState.Attention
             };
             RefreshSharingStatus();
         });
