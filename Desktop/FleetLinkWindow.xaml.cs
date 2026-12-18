@@ -79,10 +79,20 @@ public partial class FleetLinkWindow : Window
     private void SetSharingStatus(string details)
     {
         SharingStatus.Text = details;
-        Share.Content = SharingButtonText;
+        UpdateSharingButtons();
         ShareOrg.IsChecked = orgSharing is not null;
-        ShareOrg.IsEnabled = activeFleetId is null || activeFleetAllowsOrg || orgSharing is not null;
         SharingStatusChanged?.Invoke();
+    }
+
+    private bool CanStartOrgSharing => activeFleetId is null || activeFleetAllowsOrg;
+
+    private void UpdateSharingButtons()
+    {
+        Share.Content = orgSharing is null ? "Start org sharing" : "Pause org sharing";
+        Share.IsEnabled = ShareOrg.IsEnabled = CanStartOrgSharing || orgSharing is not null;
+        ShareFleet.Content = fleetSharing is null ? "Resume fleet sharing" : "Stop sharing & leave fleet";
+        ShareFleet.Visibility = fleetSharing is not null || PreferredSharingFleet is not null
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public FleetLinkWindow(string settingsDirectory, string deviceLabel,
@@ -351,6 +361,8 @@ public partial class FleetLinkWindow : Window
 
     private async void ToggleShare(object sender, RoutedEventArgs e) => await ToggleSharingAsync();
 
+    private async void ToggleOrgButton(object sender, RoutedEventArgs e) => await SetOrgSharingAsync(orgSharing is null);
+
     public async Task ToggleSharingAsync()
     {
         if (!CanToggleSharing || awaitingAudience) return;
@@ -388,9 +400,11 @@ public partial class FleetLinkWindow : Window
         finally { awaitingAudience = false; }
     }
 
-    private async void ToggleOrgSharing(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private async void ToggleOrgSharing(object sender, RoutedEventArgs e) => await SetOrgSharingAsync(ShareOrg.IsChecked == true);
+
+    private Task SetOrgSharingAsync(bool enabled) => RunAsync(async () =>
     {
-        if (ShareOrg.IsChecked != true) await StopChannelAsync(orgSharing, "paused");
+        if (!enabled) await StopChannelAsync(orgSharing, "paused");
         else StartSharing(null);
         RefreshSharingStatus();
     });
@@ -412,7 +426,7 @@ public partial class FleetLinkWindow : Window
         if (stopped || pairing is null || Enabled.IsChecked != true) return;
         if (fleet is null)
         {
-            if (orgSharing is not null || (activeFleetId is not null && !ShareOrg.IsEnabled)) return;
+            if (orgSharing is not null || !CanStartOrgSharing) return;
         }
         else if (fleetSharing is not null || plugin is not IFleetTelemetryPlugin) return;
 
@@ -715,7 +729,7 @@ public partial class FleetLinkWindow : Window
         discoveryCancellation?.Cancel();
         if (discoveryTask is not null) await discoveryTask;
         AvailableFleets = Array.Empty<DiscoverableFleet>();
-        Share.Content = SharingButtonText;
+        UpdateSharingButtons();
         Fleets.ItemsSource = AvailableFleets;
         FleetStatus.Text = "";
         FleetListChanged?.Invoke();
