@@ -11,7 +11,7 @@ public static class GameTelemetryPassphrase
     {
         var dispatcher = System.Windows.Application.Current.Dispatcher;
         return new TelemetryPassphraseSession((rejected, token) =>
-            dispatcher.InvokeAsync(() => Show(owner(), rejected, token), cancellationToken: token).Task);
+            dispatcher.InvokeAsync(() => Show(owner(), rejected, token), System.Windows.Threading.DispatcherPriority.Normal, token).Task);
     }
 
     private static string? Show(Window? owner, bool rejected, CancellationToken token)
