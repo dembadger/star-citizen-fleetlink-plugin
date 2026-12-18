@@ -79,6 +79,8 @@ public sealed class TelemetryConnection : IDisposable
                             if (!receivedData)
                             {
                                 receivedData = true;
+                                if (passphrase is not null && _passphrases is not null && !token.IsCancellationRequested)
+                                    await _passphrases.MarkAcceptedAsync(passphrase, token).ConfigureAwait(false);
                                 delay = MinimumRetry;
                                 StatusChanged?.Invoke("Streaming telemetry");
                             }

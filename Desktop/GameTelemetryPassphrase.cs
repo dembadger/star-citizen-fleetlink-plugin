@@ -1,5 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using FleetLink.Telemetry;
 
 namespace FleetLink.Desktop;
@@ -10,8 +13,48 @@ public static class GameTelemetryPassphrase
     public static TelemetryPassphraseSession Create(Func<Window?> owner)
     {
         var dispatcher = System.Windows.Application.Current.Dispatcher;
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "FleetLink", "game-telemetry-passphrase.dat");
         return new TelemetryPassphraseSession((rejected, token) =>
-            dispatcher.InvokeAsync(() => Show(owner(), rejected, token), System.Windows.Threading.DispatcherPriority.Normal, token).Task);
+            dispatcher.InvokeAsync(() => Show(owner(), rejected, token), System.Windows.Threading.DispatcherPriority.Normal, token).Task,
+            () => Load(path), value => Save(path, value));
+    }
+
+    private static string? Load(string path)
+    {
+        try
+        {
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    private static void Save(string path, string? value)
+    {
+        try
+        {
+            if (value is null)
+            {
+                File.Delete(path);
+                return;
+            }
+            if (Load(path) == value) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temporary = path + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllBytes(temporary, ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+                File.Move(temporary, path, overwrite: true);
+            }
+            finally { File.Delete(temporary); }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            // The current app session can still reconnect with its in-memory credential.
+        }
     }
 
     private static string? Show(Window? owner, bool rejected, CancellationToken token)
