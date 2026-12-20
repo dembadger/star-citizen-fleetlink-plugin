@@ -5,7 +5,7 @@ using FleetLink.Core.Wire;
 
 namespace FleetLink.Core;
 
-public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin, IFleetArrivalTelemetryPlugin, IWalletSharingPlugin, IGameLogSettingsPlugin, ILocalPairingPlugin, IFleetOrdersPlugin
+public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, IFleetDiscoveryPlugin, IFleetMembershipPlugin, IFleetTelemetryPlugin, IFleetArrivalTelemetryPlugin, IWalletSharingPlugin, IGameLogSettingsPlugin, ILocalPairingPlugin, IFleetOrdersPlugin, IConfirmedFleetJoinPlugin
 {
     private readonly PairingStore store = new(credentialFile);
     private readonly PairingClient client = new();
@@ -100,6 +100,10 @@ public sealed class FleetLinkPlugin(string credentialFile) : IFleetLinkPlugin, I
     public Task<string> ChangeFleetMembershipAsync(string fleetId, bool leave, CancellationToken cancellationToken) =>
         client.ChangeFleetMembershipAsync(member ?? throw new InvalidOperationException("Pair this device to join fleets."),
             fleetId, leave, cancellationToken);
+
+    public Task<string> JoinConfirmedFleetAsync(string fleetId, CancellationToken cancellationToken) =>
+        client.ChangeFleetMembershipAsync(member ?? throw new InvalidOperationException("Pair this device to join fleets."),
+            fleetId, leave: false, cancellationToken, requireConfirmedSignup: true);
 
     public Task AcknowledgeFleetOrderAsync(string fleetId, string orderId, CancellationToken cancellationToken) =>
         client.AcknowledgeFleetOrderAsync(member ?? throw new InvalidOperationException("Pair this device to acknowledge fleet orders."),

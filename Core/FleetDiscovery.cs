@@ -92,6 +92,7 @@ public sealed partial class PairingClient
             .Select(entry => new DiscoverableFleet(Required(entry, "id"), Required(entry, "name"))
             {
                 FleetTelemetryAvailable = settings.TelemetryBase is not null,
+                ConfirmedSignup = entry.TryGetProperty("confirmedSignup", out var confirmed) && confirmed.ValueKind == JsonValueKind.True,
                 ConcurrentOrgSharing = settings.ConcurrentOrgSharing,
                 Order = entry.TryGetProperty("order", out var order) ? ReadOrder(order) : null,
                 Orders = ReadOrders(entry),
@@ -106,7 +107,8 @@ public sealed partial class PairingClient
         return new FleetDiscoveryUpdate(FleetDiscoveryState.Available, fleets);
     }
 
-    public async Task<string> ChangeFleetMembershipAsync(PairedMember member, string fleetId, bool leave, CancellationToken token)
+    public async Task<string> ChangeFleetMembershipAsync(PairedMember member, string fleetId, bool leave, CancellationToken token,
+        bool requireConfirmedSignup = false)
     {
         var fresh = await DiscoverAsync(member.Service.Server.AbsoluteUri, token).ConfigureAwait(false);
         if (!SameOrigin(member.Service.Api, fresh.Api) || fresh.FleetDiscovery is not { Membership: true } settings)
@@ -114,11 +116,12 @@ public sealed partial class PairingClient
         var url = new UriBuilder(settings.Url)
         {
             Path = settings.Url.AbsolutePath.TrimEnd('/') + "/" + Uri.EscapeDataString(fleetId) + "/membership",
+            Query = requireConfirmedSignup ? "confirmedSignup=1" : settings.Url.Query.TrimStart('?'),
         }.Uri;
         using var request = new HttpRequestMessage(leave ? HttpMethod.Delete : HttpMethod.Put, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", member.Token);
         using var response = await http.SendAsync(request, token).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.Conflict) return "ended";
+        if (response.StatusCode == HttpStatusCode.Conflict && !requireConfirmedSignup) return "ended";
         response.EnsureSuccessStatusCode();
         var document = await response.Content.ReadFromJsonAsync<JsonElement>(token).ConfigureAwait(false);
         return Required(document, "state");

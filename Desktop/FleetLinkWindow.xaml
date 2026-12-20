@@ -25,6 +25,17 @@
      <TextBlock Text="Live fleets" FontWeight="SemiBold"/>
      <CheckBox x:Name="FleetAlerts" Content="Notify me when fleets become available" Margin="0,6,0,4"
                Click="ToggleFleetAlerts"/>
+     <CheckBox x:Name="AutoJoinConfirmed" Content="Auto-join live fleets I’ve confirmed" Margin="0,4"
+               ToolTip="Joining starts fleet telemetry sharing when the server permits it." Click="ToggleAutoJoinConfirmed"/>
+     <TextBlock x:Name="AutoJoinStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+     <StackPanel x:Name="AutoJoinPicker" Visibility="Collapsed" Margin="0,4,0,8">
+      <TextBlock x:Name="AutoJoinPickerLabel" TextWrapping="Wrap"/>
+      <ComboBox x:Name="AutoJoinChoices" DisplayMemberPath="Name" Margin="0,4"/>
+      <WrapPanel>
+       <Button Content="Join selected fleet" Click="JoinPickedFleet" Padding="8,3" Margin="0,0,6,0"/>
+       <Button Content="Dismiss" Click="DismissAutoJoinPicker" Padding="8,3"/>
+      </WrapPanel>
+     </StackPanel>
      <Button x:Name="CheckFleets" Content="Check for live fleets" HorizontalAlignment="Left" Padding="12,4"
              Margin="0,4" Click="CheckLiveFleets"/>
      <TextBlock x:Name="FleetStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>

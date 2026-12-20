@@ -19,6 +19,10 @@ public partial class FleetLinkWindow : Window
     private readonly string walletPath;
     private readonly string gameLogPathSetting;
     private readonly string autoOpenFleetPanelPath;
+    private readonly string autoJoinConfirmedPath;
+    private readonly string autoJoinHistoryPath;
+    private readonly HashSet<string> handledAutoJoins = new(StringComparer.Ordinal);
+    private string? confirmedJoinAwaitingSharing;
     private readonly string? defaultGameLogFolder;
     private CancellationTokenSource? discoveryCancellation;
     private Task? discoveryTask;
@@ -115,6 +119,14 @@ public partial class FleetLinkWindow : Window
         InitializeComponent();
         autoOpenFleetPanelPath = Path.Combine(settingsDirectory, "auto-open-fleet-panel");
         AutoOpenFleetPanel.IsChecked = File.Exists(autoOpenFleetPanelPath);
+        autoJoinConfirmedPath = Path.Combine(settingsDirectory, "auto-join-confirmed-fleets");
+        autoJoinHistoryPath = Path.Combine(settingsDirectory, "auto-joined-fleets.json");
+        AutoJoinConfirmed.IsChecked = File.Exists(autoJoinConfirmedPath);
+        try
+        {
+            handledAutoJoins.UnionWith(JsonSerializer.Deserialize<string[]>(File.ReadAllText(autoJoinHistoryPath)) ?? []);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         label = deviceLabel;
         this.source = source;
         this.embedded = embedded;
@@ -174,6 +186,121 @@ public partial class FleetLinkWindow : Window
         else File.Delete(autoOpenFleetPanelPath);
         return Task.CompletedTask;
     });
+
+    private async void ToggleAutoJoinConfirmed(object sender, RoutedEventArgs e) => await RunAsync(() =>
+    {
+        if (AutoJoinConfirmed.IsChecked == true)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(autoJoinConfirmedPath)!);
+            File.WriteAllText(autoJoinConfirmedPath, "");
+        }
+        else
+        {
+            File.Delete(autoJoinConfirmedPath);
+            confirmedJoinAwaitingSharing = null;
+            CloseAutoJoinPicker();
+        }
+        return Task.CompletedTask;
+    });
+
+    private void RememberAutoJoin(string fleetId)
+    {
+        if (!handledAutoJoins.Add(fleetId)) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(autoJoinHistoryPath)!);
+            File.WriteAllText(autoJoinHistoryPath, JsonSerializer.Serialize(handledAutoJoins));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void CloseAutoJoinPicker()
+    {
+        AutoJoinPicker.Visibility = Visibility.Collapsed;
+        AutoJoinChoices.ItemsSource = null;
+    }
+
+    private void DismissAutoJoinPicker(object sender, RoutedEventArgs e) => CloseAutoJoinPicker();
+
+    private async void JoinPickedFleet(object sender, RoutedEventArgs e)
+    {
+        if (AutoJoinChoices.SelectedItem is not DiscoverableFleet fleet) return;
+        await JoinConfirmedAsync(fleet.Id, switchFleet: true);
+    }
+
+    private Task JoinConfirmedAsync(string fleetId, bool switchFleet) => RunAsync(async () =>
+    {
+        if (AutoJoinConfirmed.IsChecked != true || pairing is null || Enabled.IsChecked != true ||
+            plugin is not IConfirmedFleetJoinPlugin join || plugin is not IFleetMembershipPlugin membership ||
+            AvailableFleets.FirstOrDefault(fleet => fleet.Id == fleetId && IsAutoJoinCandidate(fleet)) is not { } target) return;
+
+        var current = AvailableFleets.Where(fleet => fleet.Id != fleetId && fleet.Membership is "joined" or "pending")
+            .Select(fleet => fleet.Id).ToHashSet();
+        if (activeFleetId is { } active && active != fleetId) current.Add(active);
+        if (current.Count > 0 && !switchFleet) return;
+        if (switchFleet && current.Count > 0 && MessageBox.Show(this,
+            $"Leave your current fleet or cancel your pending request, and request to join {target.Name}?", "Switch FleetLink fleet",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        CloseAutoJoinPicker();
+        confirmedJoinAwaitingSharing = null;
+        foreach (var id in current)
+        {
+            if (id == activeFleetId) await StopChannelAsync(fleetSharing, "paused");
+            var previous = await membership.ChangeFleetMembershipAsync(id, true, lifetime.Token);
+            if (previous is "joined" or "pending") return;
+            RememberAutoJoin(id);
+        }
+        var state = await join.JoinConfirmedFleetAsync(fleetId, lifetime.Token);
+        if (state is "joined" or "pending") confirmedJoinAwaitingSharing = fleetId;
+        AutoJoinStatus.Text = state switch
+        {
+            "joined" => $"Joined {target.Name}. Checking fleet sharing permissions…",
+            "pending" => $"Requested to join {target.Name}. Waiting for approval.",
+            _ => $"Could not join {target.Name}.",
+        };
+    });
+
+    private static bool IsAutoJoinCandidate(DiscoverableFleet fleet) =>
+        fleet.ConfirmedSignup && fleet.FleetTelemetryAvailable && fleet.Membership == "none";
+
+    private async Task EvaluateConfirmedJoinsAsync()
+    {
+        if (AutoJoinConfirmed.IsChecked != true || !CanToggleSharing || operation is not null ||
+            plugin is not IConfirmedFleetJoinPlugin) return;
+        if (confirmedJoinAwaitingSharing is { } pending)
+        {
+            var fleet = AvailableFleets.FirstOrDefault(candidate => candidate.Id == pending);
+            if (fleet?.Membership == "pending") return;
+            confirmedJoinAwaitingSharing = null;
+            if (fleet?.CanShareFleet == true && fleet.SharingRequirementNotice is null && activeFleetId is null &&
+                !AvailableFleets.Any(other => other.Id != pending && other.Membership == "joined"))
+            {
+                await SwitchToFleetAsync(pending);
+                AutoJoinStatus.Text = $"Joined {fleet.Name}.";
+                if (AutoOpenFleetPanel.IsChecked == true) FleetPanelRequested?.Invoke();
+            }
+            else AutoJoinStatus.Text = fleet?.SharingRequirementNotice ?? "Check fleet membership before sharing.";
+            return;
+        }
+
+        var candidates = AvailableFleets.Where(IsAutoJoinCandidate).ToArray();
+        if (!candidates.Any(fleet => !handledAutoJoins.Contains(fleet.Id)) || autoShareFleetId is not null || awaitingAudience) return;
+        var offered = candidates.Where(fleet => !handledAutoJoins.Contains(fleet.Id)).ToArray();
+        foreach (var fleet in offered) RememberAutoJoin(fleet.Id);
+        if (candidates.Length == 1 && activeFleetId is null && !AvailableFleets.Any(fleet => fleet.Membership is "joined" or "pending"))
+        {
+            await JoinConfirmedAsync(offered[0].Id, switchFleet: false);
+            return;
+        }
+
+        AutoJoinPickerLabel.Text = "Choose a confirmed fleet to join. Switching fleets stops sharing with your current fleet.";
+        AutoJoinChoices.ItemsSource = offered;
+        AutoJoinPicker.Visibility = Visibility.Visible;
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
 
     private void SaveSharingIntent()
     {
@@ -287,6 +414,8 @@ public partial class FleetLinkWindow : Window
             else
             {
                 restoreSharing = null;
+                confirmedJoinAwaitingSharing = null;
+                CloseAutoJoinPicker();
                 await StopFleetWatchAsync();
                 await PauseAsync("paused");
                 SaveSharingIntent();
@@ -378,6 +507,8 @@ public partial class FleetLinkWindow : Window
             if (forget) local!.ForgetPairing();
             pairing = null;
             restoreSharing = null;
+            confirmedJoinAwaitingSharing = null;
+            CloseAutoJoinPicker();
             SaveSharingIntent();
             service = null;
             pairingServerOffline = false;
@@ -485,6 +616,8 @@ public partial class FleetLinkWindow : Window
             {
                 pairing = null;
                 restoreSharing = null;
+                confirmedJoinAwaitingSharing = null;
+                CloseAutoJoinPicker();
                 SaveSharingIntent();
                 service = null;
                 discoveryCancellation?.Cancel();
@@ -627,6 +760,11 @@ public partial class FleetLinkWindow : Window
         {
             if (stopRun is not null) await StopChannelAsync(stopRun, "paused");
             var requesting = stopRun is null && fleet?.Membership == "none";
+            if (!requesting)
+            {
+                RememberAutoJoin(fleetId);
+                if (confirmedJoinAwaitingSharing == fleetId) confirmedJoinAwaitingSharing = null;
+            }
             var state = await membership.ChangeFleetMembershipAsync(fleetId, !requesting, lifetime.Token);
             if (requesting && fleet?.FleetTelemetryAvailable == true && state is "pending" or "joined")
                 autoShareFleetId = fleetId;
@@ -754,6 +892,7 @@ public partial class FleetLinkWindow : Window
                 var added = update.Fleets.Where(fleet => !seen.Contains(fleet.Id)).ToArray();
                 if (FleetAlerts.IsChecked == true && added.Length != 0) FleetsAvailable?.Invoke(string.Join(", ", added.Select(fleet => fleet.Name)));
                 seen = update.Fleets.Select(fleet => fleet.Id).ToHashSet();
+                await EvaluateConfirmedJoinsAsync();
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

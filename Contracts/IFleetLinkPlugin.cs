@@ -83,6 +83,11 @@ public interface IFleetMembershipPlugin
     Task<string> ChangeFleetMembershipAsync(string fleetId, bool leave, CancellationToken cancellationToken);
 }
 
+public interface IConfirmedFleetJoinPlugin
+{
+    Task<string> JoinConfirmedFleetAsync(string fleetId, CancellationToken cancellationToken);
+}
+
 public interface IFleetTelemetryPlugin
 {
     Task ShareFleetAsync(string fleetId, IAsyncEnumerable<ReadOnlyMemory<byte>> frames, IProgress<ShareStatus> progress,
@@ -98,6 +103,7 @@ public interface IFleetArrivalTelemetryPlugin
 
 public sealed record DiscoverableFleet(string Id, string Name)
 {
+    public bool ConfirmedSignup { get; init; }
     public string? Membership { get; init; }
     public FleetOrder? Order { get; init; }
     public IReadOnlyList<FleetOrder> Orders { get; init; } = Array.Empty<FleetOrder>();
