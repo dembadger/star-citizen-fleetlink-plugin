@@ -159,6 +159,8 @@ public sealed class TelemetryForwarder(PairingClient client)
         }
 
         var receive = MonitorAsync(socket, listen.Token);
+        if (log is not null && settings.SendFilteredGameLog)
+            await SendCatchUpAsync(log, settings, Send, token).ConfigureAwait(false);
         var encoder = new FrameEncoder(settings);
         long lastFrameAt = 0;
         long lastActivityAt = Environment.TickCount64;
@@ -215,11 +217,10 @@ public sealed class TelemetryForwarder(PairingClient client)
                     }
                 }
 
-                if (previous is not null && sent.Count < settings.MaxMessagesPerSecond &&
-                    settings.SendFilteredGameLog && log?.Read() is { } line)
+                if (previous is not null && sent.Count < settings.MaxMessagesPerSecond && settings.SendFilteredGameLog &&
+                    log?.TakeLive(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), settings.LogLiveWindowMs, LogBatch(settings)) is { Count: > 0 } lines)
                 {
-                    await Send(JsonSerializer.Serialize(new { type = "log", lines = new[] { line } }), token)
-                        .ConfigureAwait(false);
+                    await Send(JsonSerializer.Serialize(new { type = "log", lines }), token).ConfigureAwait(false);
                 }
 
                 if (log is null && previous is not null && sent.Count < settings.MaxMessagesPerSecond && readArrival?.Invoke() is { } arrival &&
@@ -261,6 +262,45 @@ public sealed class TelemetryForwarder(PairingClient client)
             catch (Exception error) when (error is WebSocketException or OperationCanceledException or JsonException or InvalidDataException) { }
         }
         return null;
+    }
+
+    /// <summary>Live lines per message: they arrive a few at a time; this many fit any message limit.</summary>
+    private static int LogBatch(TelemetrySettings settings) =>
+        Math.Max(1, Math.Min(settings.MaxLogLinesPerMessage, settings.MaxMessageBytes / 4096));
+
+    /// <summary>
+    /// The game's present state for a new connection: this Game.log's lines that were sent before or
+    /// are older than the live window, as catch-up. Each message says how long ago its newest line
+    /// was written, so the service can tell a log the game stopped writing from a live one.
+    /// </summary>
+    private static async Task SendCatchUpAsync(ForwardingLog log, TelemetrySettings settings,
+        Func<string, CancellationToken, Task<bool>> send, CancellationToken token)
+    {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var lines = log.TakeCatchUp(now, settings.LogLiveWindowMs);
+        var chunk = new List<string>();
+        long newest = 0;
+        int bytes = 0;
+        async Task Flush()
+        {
+            if (chunk.Count == 0) return;
+            await send(JsonSerializer.Serialize(new { type = "log", lines = chunk, catchUp = true, ageMs = Math.Max(0, now - newest) }), token)
+                .ConfigureAwait(false);
+            chunk.Clear();
+            newest = 0;
+            bytes = 0;
+            // Stay well inside the service's message rate.
+            await Task.Delay(1000 / Math.Max(1, settings.MaxMessagesPerSecond / 4), token).ConfigureAwait(false);
+        }
+        foreach (var (line, written) in lines)
+        {
+            int size = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(line)) + 1;
+            if (chunk.Count >= settings.MaxLogLinesPerMessage || bytes + size > settings.MaxMessageBytes - 256) await Flush().ConfigureAwait(false);
+            chunk.Add(line);
+            newest = Math.Max(newest, written);
+            bytes += size;
+        }
+        await Flush().ConfigureAwait(false);
     }
 
     private static string Wrap(string json) => """{"type":"frame","frame":""" + json + "}";

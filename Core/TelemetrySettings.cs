@@ -9,6 +9,9 @@ public sealed record TelemetrySettings(Uri Url, int Protocol, bool Compress, boo
     public bool SendFilteredGameLog { get; init; }
     public bool SendWallet { get; init; }
     public bool SendQuantumArrivals { get; init; }
+    /// <summary>Log lines older than this are catch-up (state only) rather than live.</summary>
+    public int LogLiveWindowMs { get; init; } = 300_000;
+    public int MaxLogLinesPerMessage { get; init; } = 500;
 }
 
 public sealed partial class PairingClient
@@ -48,9 +51,15 @@ public sealed partial class PairingClient
             SendQuantumArrivals = sendArrivals,
             SendFilteredGameLog = sendArrivals,
             SendWallet = streams.TryGetProperty("wallet", out var wallet) && wallet.ValueKind == JsonValueKind.Object &&
-                wallet.TryGetProperty("send", out var sendWallet) && sendWallet.ValueKind == JsonValueKind.True
+                wallet.TryGetProperty("send", out var sendWallet) && sendWallet.ValueKind == JsonValueKind.True,
+            LogLiveWindowMs = Optional(timing, "logLiveWindowMs", 300_000),
+            MaxLogLinesPerMessage = Optional(limits, "maxLogLinesPerMessage", 500)
         };
     }
+
+    private static int Optional(JsonElement parent, string key, int fallback) =>
+        parent.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt32(out int number) && number > 0 ? number : fallback;
 
     private static int Positive(JsonElement parent, string key)
     {
