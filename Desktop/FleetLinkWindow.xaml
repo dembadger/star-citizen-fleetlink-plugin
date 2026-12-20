@@ -6,7 +6,7 @@
    <TextBlock FontSize="23" FontWeight="SemiBold" Text="FleetLink"/>
    <StackPanel x:Name="FleetPanelControls" Visibility="Collapsed" Margin="0,8,0,0">
     <Button Content="Open fleet panel" Click="OpenFleetPanel_Click" HorizontalAlignment="Left" Padding="12,4"/>
-    <CheckBox x:Name="AutoOpenFleetPanel" Content="Open fleet panel when I join a fleet" Margin="0,6,0,0" Click="ToggleAutoOpenFleetPanel"/>
+    <CheckBox x:Name="AutoOpenFleetPanel" Content="Open fleet panel when fleets are live" Margin="0,6,0,0" Click="ToggleAutoOpenFleetPanel"/>
    </StackPanel>
    <CheckBox x:Name="Enabled" Margin="0,12,0,8" Content="Enable FleetLink plugin" ToolTip="Enables setup. Use Start sharing to send telemetry." Click="ToggleEnabled"/>
    <StackPanel x:Name="Settings">

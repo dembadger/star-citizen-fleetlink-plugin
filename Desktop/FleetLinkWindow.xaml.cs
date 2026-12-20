@@ -26,9 +26,11 @@ public partial class FleetLinkWindow : Window
     private readonly string? defaultGameLogFolder;
     private CancellationTokenSource? discoveryCancellation;
     private Task? discoveryTask;
+    private HashSet<string> seenLiveFleets = new(StringComparer.Ordinal);
     public event Action<string>? FleetsAvailable;
     public event Action? FleetListChanged;
     public event Action? FleetPanelRequested;
+    public event Action? LiveFleetPanelRequested;
     public IReadOnlyList<DiscoverableFleet> AvailableFleets { get; private set; } = Array.Empty<DiscoverableFleet>();
     private readonly string label;
     private readonly Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source;
@@ -182,6 +184,8 @@ public partial class FleetLinkWindow : Window
         {
             Directory.CreateDirectory(Path.GetDirectoryName(autoOpenFleetPanelPath)!);
             File.WriteAllText(autoOpenFleetPanelPath, "");
+            if (AvailableFleets.Any(fleet => fleet.Membership is "none" or "pending" or "joined"))
+                LiveFleetPanelRequested?.Invoke();
         }
         else File.Delete(autoOpenFleetPanelPath);
         return Task.CompletedTask;
@@ -278,7 +282,6 @@ public partial class FleetLinkWindow : Window
             {
                 await SwitchToFleetAsync(pending);
                 AutoJoinStatus.Text = $"Joined {fleet.Name}.";
-                if (AutoOpenFleetPanel.IsChecked == true) FleetPanelRequested?.Invoke();
             }
             else AutoJoinStatus.Text = fleet?.SharingRequirementNotice ?? "Check fleet membership before sharing.";
             return;
@@ -444,6 +447,7 @@ public partial class FleetLinkWindow : Window
         var code = Code.Password;
         Code.Clear();
         pairing = await plugin.PairAsync(code, label);
+        seenLiveFleets.Clear();
         restoreSharing = null;
         SaveSharingIntent();
         pairingServerOffline = false;
@@ -749,7 +753,8 @@ public partial class FleetLinkWindow : Window
             await ChangeFleetMembershipAsync(fleet.Id);
     }
 
-    public Task ChangeFleetMembershipAsync(string fleetId) => UpdateFleetMembershipAsync(fleetId);
+    public Task ChangeFleetMembershipAsync(string fleetId) =>
+        UpdateFleetMembershipAsync(fleetId, fleetId == activeFleetId ? fleetSharing : null);
 
     private Task UpdateFleetMembershipAsync(string fleetId, ShareRun? stopRun = null) => RunAsync(async () =>
     {
@@ -882,16 +887,17 @@ public partial class FleetLinkWindow : Window
     {
         // Start after StartFleetWatch has installed the task and cancellation source.
         await Task.Yield();
-        var seen = new HashSet<string>();
         try
         {
             await foreach (var update in discovery.WatchFleetsAsync(cancellation.Token))
             {
                 ShowFleets(update);
                 if (update.State != FleetDiscoveryState.Available) continue;
-                var added = update.Fleets.Where(fleet => !seen.Contains(fleet.Id)).ToArray();
+                var added = update.Fleets.Where(fleet => !seenLiveFleets.Contains(fleet.Id)).ToArray();
+                seenLiveFleets = update.Fleets.Select(fleet => fleet.Id).ToHashSet(StringComparer.Ordinal);
                 if (FleetAlerts.IsChecked == true && added.Length != 0) FleetsAvailable?.Invoke(string.Join(", ", added.Select(fleet => fleet.Name)));
-                seen = update.Fleets.Select(fleet => fleet.Id).ToHashSet();
+                if (AutoOpenFleetPanel.IsChecked == true && added.Any(fleet => fleet.Membership is "none" or "pending" or "joined"))
+                    LiveFleetPanelRequested?.Invoke();
                 await EvaluateConfirmedJoinsAsync();
             }
         }
@@ -956,7 +962,6 @@ public partial class FleetLinkWindow : Window
         {
             autoShareFleetId = null;
             _ = SwitchToFleetAsync(pending);
-            if (AutoOpenFleetPanel.IsChecked == true) FleetPanelRequested?.Invoke();
         }
         else if (update.State == FleetDiscoveryState.Available && target?.Membership != "pending")
         {
