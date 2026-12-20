@@ -71,6 +71,11 @@ public static class GameTelemetryPassphrase
         var password = new PasswordBox { MaxLength = 128, Margin = new Thickness(0, 12, 0, 12) };
         System.Windows.Automation.AutomationProperties.SetName(password, "Game Telemetry Passphrase");
         body.Children.Add(password);
+        var visiblePassword = new TextBox { MaxLength = 128, Margin = password.Margin, Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetName(visiblePassword, "Game Telemetry Passphrase");
+        body.Children.Add(visiblePassword);
+        var showPassword = new CheckBox { Content = "Show passphrase", Margin = new Thickness(0, 0, 0, 12) };
+        body.Children.Add(showPassword);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 82, Padding = new Thickness(8, 4, 8, 4) };
         var connect = new Button { Content = "Connect", IsDefault = true, IsEnabled = false, MinWidth = 82,
@@ -89,16 +94,44 @@ public static class GameTelemetryPassphrase
             Content = body,
         };
         if (owner?.IsVisible == true) window.Owner = owner;
-        password.PasswordChanged += (_, _) => connect.IsEnabled = !string.IsNullOrWhiteSpace(password.Password)
-            && password.Password.All(c => c is >= ' ' and <= '~');
+        string CurrentPassword() => showPassword.IsChecked == true ? visiblePassword.Text : password.Password;
+        void UpdateConnect()
+        {
+            var value = CurrentPassword();
+            connect.IsEnabled = !string.IsNullOrWhiteSpace(value) && value.All(c => c is >= ' ' and <= '~');
+        }
+        password.PasswordChanged += (_, _) => UpdateConnect();
+        visiblePassword.TextChanged += (_, _) => UpdateConnect();
+        showPassword.Click += (_, _) =>
+        {
+            if (showPassword.IsChecked == true)
+            {
+                visiblePassword.Text = password.Password;
+                password.Clear();
+                password.Visibility = Visibility.Collapsed;
+                visiblePassword.Visibility = Visibility.Visible;
+                visiblePassword.Focus();
+                visiblePassword.CaretIndex = visiblePassword.Text.Length;
+            }
+            else
+            {
+                password.Password = visiblePassword.Text;
+                visiblePassword.Clear();
+                visiblePassword.Visibility = Visibility.Collapsed;
+                password.Visibility = Visibility.Visible;
+                password.Focus();
+            }
+            UpdateConnect();
+        };
         connect.Click += (_, _) => window.DialogResult = true;
         window.Loaded += (_, _) => password.Focus();
         using var cancellation = token.Register(() => window.Dispatcher.BeginInvoke(new Action(() =>
         {
             if (window.IsVisible) window.Close();
         })));
-        var value = window.ShowDialog() == true && !token.IsCancellationRequested ? password.Password : null;
+        var value = window.ShowDialog() == true && !token.IsCancellationRequested ? CurrentPassword() : null;
         password.Clear();
+        visiblePassword.Clear();
         return value;
     }
 }

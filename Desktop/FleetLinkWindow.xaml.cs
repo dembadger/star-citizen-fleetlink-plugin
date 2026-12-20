@@ -18,11 +18,13 @@ public partial class FleetLinkWindow : Window
     private readonly string fleetAlertsPath;
     private readonly string walletPath;
     private readonly string gameLogPathSetting;
+    private readonly string autoOpenFleetPanelPath;
     private readonly string? defaultGameLogFolder;
     private CancellationTokenSource? discoveryCancellation;
     private Task? discoveryTask;
     public event Action<string>? FleetsAvailable;
     public event Action? FleetListChanged;
+    public event Action? FleetPanelRequested;
     public IReadOnlyList<DiscoverableFleet> AvailableFleets { get; private set; } = Array.Empty<DiscoverableFleet>();
     private readonly string label;
     private readonly Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> source;
@@ -39,6 +41,17 @@ public partial class FleetLinkWindow : Window
         public Task Completion = Task.CompletedTask;
         public string StopReason = "paused";
         public string Status = "";
+    }
+
+    private sealed class SharingProgress(IProgress<ShareStatus> ui) : IProgress<ShareStatus>
+    {
+        public bool IsTerminal { get; private set; }
+
+        public void Report(ShareStatus status)
+        {
+            IsTerminal |= status is ShareStatus.Revoked or ShareStatus.FleetEnded or ShareStatus.Disabled;
+            ui.Report(status);
+        }
     }
 
     private ShareRun? orgSharing;
@@ -100,6 +113,8 @@ public partial class FleetLinkWindow : Window
     {
         ShowOrderAcknowledgement = showOrderAcknowledgement;
         InitializeComponent();
+        autoOpenFleetPanelPath = Path.Combine(settingsDirectory, "auto-open-fleet-panel");
+        AutoOpenFleetPanel.IsChecked = File.Exists(autoOpenFleetPanelPath);
         label = deviceLabel;
         this.source = source;
         this.embedded = embedded;
@@ -144,6 +159,21 @@ public partial class FleetLinkWindow : Window
         }
         StartFleetWatch();
     }
+
+    public void EnableFleetPanelControls() => FleetPanelControls.Visibility = Visibility.Visible;
+
+    private void OpenFleetPanel_Click(object sender, RoutedEventArgs e) => FleetPanelRequested?.Invoke();
+
+    private async void ToggleAutoOpenFleetPanel(object sender, RoutedEventArgs e) => await RunAsync(() =>
+    {
+        if (AutoOpenFleetPanel.IsChecked == true)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(autoOpenFleetPanelPath)!);
+            File.WriteAllText(autoOpenFleetPanelPath, "");
+        }
+        else File.Delete(autoOpenFleetPanelPath);
+        return Task.CompletedTask;
+    });
 
     private void SaveSharingIntent()
     {
@@ -448,7 +478,7 @@ public partial class FleetLinkWindow : Window
         var audience = fleet?.Name ?? "the org";
         run.Status = $"Waiting for telemetry for {audience}…";
         RefreshSharingStatus();
-        var progress = new Progress<ShareStatus>(state =>
+        IProgress<ShareStatus> progress = new Progress<ShareStatus>(state =>
         {
             if (run != (fleet is null ? orgSharing : fleetSharing)) return;
             if (state == ShareStatus.Revoked)
@@ -485,12 +515,27 @@ public partial class FleetLinkWindow : Window
         var token = run.Cancellation.Token;
         try
         {
-            await Task.Run(() => fleet is null
-                ? plugin.ShareAsync(source(token), progress, () => run.StopReason, token)
-                : arrivals is not null && plugin is IFleetArrivalTelemetryPlugin arrivalPlugin
-                    ? arrivalPlugin.ShareFleetWithArrivalsAsync(fleet.Id, source(token),
-                        () => arrivals.Reader.TryRead(out var at) ? at : null, progress, () => run.StopReason, token)
-                    : ((IFleetTelemetryPlugin)plugin).ShareFleetAsync(fleet.Id, source(token), progress, () => run.StopReason, token));
+            if (fleet is null)
+                await Task.Run(() => plugin.ShareAsync(source(token), progress, () => run.StopReason, token));
+            else
+            {
+                var tracking = new SharingProgress(progress);
+                while (!token.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Task.Run(() => arrivals is not null && plugin is IFleetArrivalTelemetryPlugin arrivalPlugin
+                            ? arrivalPlugin.ShareFleetWithArrivalsAsync(fleet.Id, source(token),
+                                () => arrivals.Reader.TryRead(out var at) ? at : null, tracking, () => run.StopReason, token)
+                            : ((IFleetTelemetryPlugin)plugin).ShareFleetAsync(fleet.Id, source(token), tracking, () => run.StopReason, token));
+                    }
+                    catch (Exception error) when (error is IOException or HttpRequestException or TimeoutException) { }
+                    if (tracking.IsTerminal || token.IsCancellationRequested) break;
+                    progress.Report(ShareStatus.Retrying);
+                    do { await Task.Delay(TimeSpan.FromSeconds(10), token); }
+                    while (!AvailableFleets.Any(candidate => candidate.Id == fleet.Id && candidate.CanShareFleet));
+                }
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error)
@@ -772,6 +817,7 @@ public partial class FleetLinkWindow : Window
         {
             autoShareFleetId = null;
             _ = SwitchToFleetAsync(pending);
+            if (AutoOpenFleetPanel.IsChecked == true) FleetPanelRequested?.Invoke();
         }
         else if (update.State == FleetDiscoveryState.Available && target?.Membership != "pending")
         {
