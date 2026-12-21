@@ -4,12 +4,29 @@ using System.Text;
 using System.Text.Json;
 using FleetLink.Core;
 using FleetLink.Contracts;
+using FleetLink.Desktop;
 using FleetLink.PluginHost;
 
 static void Check(bool ok, string detail)
 {
     if (!ok) throw new Exception(detail);
 }
+
+var profileDirectory = Directory.CreateTempSubdirectory("fleetlink-pairing-");
+try
+{
+    var profileFile = Path.Combine(profileDirectory.FullName, "fleetlink-org.json");
+    File.WriteAllText(profileFile, """{"websiteUrl":"https://org.example/","serverUrl":"http://localhost:8799/"}""");
+    var profile = PairingProfile.Read(profileDirectory.FullName);
+    Check(profile.Website?.Host == "org.example" && profile.Server?.Port == 8799, "Read both optional pairing URLs");
+    File.WriteAllText(profileFile, """{"websiteUrl":"file:///C:/foo","serverUrl":"https://org.example/api"}""");
+    profile = PairingProfile.Read(profileDirectory.FullName);
+    Check(profile.Website is null && profile.Server?.AbsolutePath == "/api", "Ignore an unsafe URL independently");
+    File.WriteAllText(profileFile, "{");
+    profile = PairingProfile.Read(profileDirectory.FullName);
+    Check(profile.Website is null && profile.Server is null, "Malformed pairing defaults are optional");
+}
+finally { profileDirectory.Delete(recursive: true); }
 
 if (Environment.GetEnvironmentVariable("KFSC_LOG_FILTER_VECTORS") is { Length: > 0 } vectorsPath)
 {

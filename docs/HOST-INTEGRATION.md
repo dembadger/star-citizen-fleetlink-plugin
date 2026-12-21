@@ -89,3 +89,15 @@ Run the [loopback checks](../Checks/Program.cs), then pair to a local service an
 Both Windows hosts use the FleetLink.Telemetry library for the read-only local gRPC stream. In MobiGlass, start one reader for the process and fan its raw frames out to FleetLink and recording while decoding snapshots for the MFDs. Standalone Forwarder uses its own reader while sharing.
 
 The optional `TelemetryConnection` stream preparation callback runs before each connection attempt. It can supply protobuf request bytes and gRPC headers when the game authorization contract is known. Leave it unset for the existing empty request. Keep any future game passcode credentials separate from FleetLink pairing and out of status messages.
+## Pairing website and default server
+
+An organisation can put `fleetlink-org.json` beside the Azimuth or Blip installer and distribute both files together. FleetLink supplies the pairing instructions. Only the two URLs are configurable, and either field can be omitted.
+
+```json
+{
+  "websiteUrl": "https://sc.shingly.co.uk/",
+  "serverUrl": "https://sc-api.shingly.co.uk/"
+}
+```
+
+Use HTTPS for hosted URLs. HTTP is supported for loopback testing. The installer copies valid defaults into the user's FleetLink settings directory without overwriting an existing profile. A saved server address or active pairing takes precedence. The **Open website** button is for unpaired setup. When both URLs are configured, it follows the configured server and hides if the user enters a different server. Pairing and sharing still require the user's action.
