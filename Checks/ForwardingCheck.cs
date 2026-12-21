@@ -62,6 +62,34 @@ internal static class ForwardingCheck
         Ensure(await frames.MoveNextAsync() && prompts == 2, "A regenerated PTU passphrase must prompt for its replacement");
     }
 
+    private static void CheckForwardingLog()
+    {
+        const long window = 300_000;
+        long now = 10_000_000;
+        var log = new ForwardingLog();
+        log.Add("old", now - 600_000);
+        log.Add("recent", now - 1_000);
+        var first = log.TakeCatchUp(now, window);
+        Ensure(first.Count == 1 && first[0].Line == "old", "Only lines older than the live window are catch-up on a first connection");
+        Ensure(log.TakeLive(now, window, 10) is ["recent"], "Recent unsent lines must go live");
+        log.Add("next", now + 5);
+        log.Add("after", now + 6);
+        Ensure(log.TakeLive(now + 10, window, 1) is ["next"], "Live lines must respect the batch size");
+        var again = log.TakeCatchUp(now + 20, window);
+        Ensure(again.Select(entry => entry.Line).SequenceEqual(["old", "recent", "next"]),
+            "A reconnect must replay every line already sent as catch-up");
+        Ensure(log.TakeLive(now + 20, window, 10) is ["after"], "An unsent recent line stays live across a reconnect");
+        log.Add("stale", now - window - 1);
+        Ensure(log.TakeLive(now + 30, window, 10).Count == 0, "A line that waited past the live window must not go live");
+        Ensure(log.TakeCatchUp(now + 40, window).Count == 5, "A skipped stale line still belongs to the next catch-up");
+        int session = log.UniverseSession;
+        log.Clear();
+        Ensure(log.UniverseSession != session && log.TakeCatchUp(now, window).Count == 0, "A new Game.log starts empty");
+        for (int i = 0; i < ForwardingLog.MaxLines + 5; i++) log.Add("line " + i, now - 600_000);
+        var capped = log.TakeCatchUp(now, window);
+        Ensure(capped.Count == ForwardingLog.MaxLines && capped[0].Line == "line 5", "The buffer keeps the newest lines");
+    }
+
     private static async Task WriteGrpcFrame(HttpContext context, byte[] payload)
     {
         byte[] message = new byte[5 + payload.Length];
@@ -205,6 +233,7 @@ internal static class ForwardingCheck
                                 .Single(value => new Uri(value).Host == "127.0.0.1");
             var grpcAddress = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
                 .Single(value => new Uri(value).Host == "[::1]");
+            CheckForwardingLog();
             await CheckStreamReconnect(grpcAddress, deadline.Token);
             await CheckPassphrase(grpcAddress, deadline.Token);
             using var client = new PairingClient();
@@ -271,12 +300,32 @@ internal static class ForwardingCheck
             // Wait until the server-side reader can no longer consume the next session's frame.
             await localStreamsEnded.Reader.ReadAsync(deadline.Token);
 
+            // The resumed session follows a Game.log: a ship channel joined ten minutes ago (older than the
+            // live window) and a shard joined a moment ago.
+            var logFolder = Directory.CreateTempSubdirectory("fleetlink-log-");
+            string Stamp(TimeSpan ago) => (DateTimeOffset.UtcNow - ago).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+            await File.WriteAllTextAsync(Path.Combine(logFolder.FullName, "Game.log"),
+                $"<{Stamp(TimeSpan.FromMinutes(10))}> [Notice] <SHUDEvent_OnNotification> Added notification \"You have joined channel 'RSI Perseus : TeeJays'\" [3] to queue. New queue size: 1\n" +
+                $"<{Stamp(TimeSpan.FromMinutes(9))}> [Notice] <Not forwarded> secret\n" +
+                $"<{Stamp(TimeSpan.FromSeconds(1))}> [Notice] <Join PU> address[192.0.2.4] port[64300] shard[pub_euw1b_1_2] locationId[1] [Team_GameServices]\n",
+                deadline.Token);
             using var resumed = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-            var resume = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(resumed.Token, grpcAddress), new StatusQueue(states), () => "quit", resumed.Token);
+            var resume = forwarder.RunAsync(member, LocalTelemetry.ReadAsync(resumed.Token, grpcAddress), new StatusQueue(states), () => "quit", resumed.Token,
+                gameLogFolder: logFolder.FullName, followGameLog: true);
             await WaitForState(ForwardingState.WaitingForTelemetry);
+            await Task.Delay(750, deadline.Token); // the follower reads the file every 250 ms
             await outgoing.Writer.WriteAsync(frame, deadline.Token);
             await Message("hello");
+            var catchUp = await Message("log");
+            Ensure(catchUp.GetProperty("catchUp").GetBoolean() && catchUp.GetProperty("ageMs").GetInt64() >= 590_000 &&
+                catchUp.GetProperty("lines").EnumerateArray().Select(line => line.GetString()).SequenceEqual(
+                    [$"{catchUp.GetProperty("lines")[0].GetString()![..26]} [Notice] <SHUDEvent_OnNotification> Added notification \"You have joined channel 'RSI Perseus : TeeJays'\""]),
+                $"A new connection must start with the older log lines as catch-up: {catchUp}");
             await Message("frame");
+            var live = await Message("log");
+            Ensure(!live.TryGetProperty("catchUp", out _) &&
+                live.GetProperty("lines").EnumerateArray().Single().GetString()!.EndsWith("<Join PU> shard[pub_euw1b_1_2]", StringComparison.Ordinal),
+                $"A recent unsent line must go live, filtered: {live}");
             while (true)
             {
                 var message = await received.Reader.ReadAsync(deadline.Token);
@@ -287,11 +336,16 @@ internal static class ForwardingCheck
             await WaitForState(ForwardingState.WaitingForTelemetry);
             await outgoing.Writer.WriteAsync(frame, deadline.Token);
             await Message("hello");
+            var replay = await Message("log");
+            Ensure(replay.GetProperty("catchUp").GetBoolean() && replay.GetProperty("lines").GetArrayLength() == 2 &&
+                replay.GetProperty("ageMs").GetInt64() < 60_000,
+                $"A reconnect must replay the session's log as catch-up, so the service can rebuild its state: {replay}");
             await Message("frame");
             closeAsRevoked.TrySetResult();
             await WaitForState(ForwardingState.Revoked);
             await resume.WaitAsync(deadline.Token);
-            Console.WriteLine("Loopback gRPC and WebSocket checks passed (health, privacy filter, keepalive, contention, pause, idle reconnect and revocation).");
+            logFolder.Delete(true);
+            Console.WriteLine("Loopback gRPC and WebSocket checks passed (health, privacy filter, keepalive, contention, pause, idle reconnect, log catch-up and revocation).");
         }
         finally
         {

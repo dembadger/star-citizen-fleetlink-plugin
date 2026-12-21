@@ -74,7 +74,7 @@ Check the loaded plugin with C# interface patterns such as `plugin is IFleetDisc
 | `IFleetTelemetryPlugin` | Start fleet-only sharing once `CanShareFleet` is true. If the fleet advertises `ConcurrentOrgSharing`, the same paired device can run an explicit org share and a fleet share together. Keep the two tasks independently cancellable. On older servers, stop org sharing before starting fleet sharing. |
 | `IFleetArrivalTelemetryPlugin` | For builds that use the host callback, supply one pending UTC arrival timestamp per call or return null. |
 
-The local 0.4.0 parity build adds `IGameLogSettingsPlugin` for selecting a Game.log directory and `IWalletSharingPlugin` for explicit wallet opt-in. Keep wallet sharing off by default. Wallet reports are separate from normal frames and go to the org feed. Game.log forwarding uses the canonical privacy filter and follows the active sharing scope.
+The local 0.4.0 parity build adds `IGameLogSettingsPlugin` for selecting a Game.log directory and `IWalletSharingPlugin` for explicit wallet opt-in. Keep wallet sharing off by default. Wallet reports are separate from normal frames and go to the org feed. Game.log forwarding uses the canonical privacy filter and follows the active sharing scope. Each connection starts with the current Game.log's filtered lines as catch-up (state only, so the service can rebuild where the player is, which ship they're aboard and which shard they're on without repeating alerts), then sends new lines live. Lines older than the manifest's `timing.logLiveWindowMs` are always catch-up.
 
 ## ABI, updates and verification
 
