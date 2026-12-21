@@ -10,13 +10,14 @@ namespace FleetLink.Desktop;
 /// <summary>Prompts on the desktop only, after the local game requests authentication.</summary>
 public static class GameTelemetryPassphrase
 {
-    public static TelemetryPassphraseSession Create(Func<Window?> owner)
+    public static TelemetryPassphraseSession Create(Func<Window?> owner, bool modeless = false)
     {
         var dispatcher = System.Windows.Application.Current.Dispatcher;
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "FleetLink", "game-telemetry-passphrase.dat");
         return new TelemetryPassphraseSession((rejected, token) =>
-            dispatcher.InvokeAsync(() => Show(owner(), rejected, token), System.Windows.Threading.DispatcherPriority.Normal, token).Task,
+            dispatcher.InvokeAsync(() => ShowAsync(owner(), rejected, token, modeless),
+                System.Windows.Threading.DispatcherPriority.Normal, token).Task.Unwrap(),
             () => Load(path), value => Save(path, value));
     }
 
@@ -57,7 +58,7 @@ public static class GameTelemetryPassphrase
         }
     }
 
-    private static string? Show(Window? owner, bool rejected, CancellationToken token)
+    private static async Task<string?> ShowAsync(Window? owner, bool rejected, CancellationToken token, bool modeless)
     {
         token.ThrowIfCancellationRequested();
         var body = new StackPanel { Margin = new Thickness(18) };
@@ -88,6 +89,22 @@ public static class GameTelemetryPassphrase
             ShowInTaskbar = owner?.IsVisible != true,
             Content = body,
         };
+        if (modeless)
+        {
+            // Leave the host dispatcher and game window interactive while waiting for credentials.
+            window.ShowActivated = false;
+            window.ShowInTaskbar = true;
+            window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            var response = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            cancel.IsCancel = false;
+            cancel.Click += (_, _) => window.Close();
+            connect.Click += (_, _) => { response.TrySetResult(password.Password); window.Close(); };
+            window.Closed += (_, _) => { password.Clear(); response.TrySetResult(null); };
+            using var registration = token.Register(() => window.Dispatcher.BeginInvoke(new Action(() => window.Close())));
+            window.Show();
+            var result = await response.Task;
+            return token.IsCancellationRequested ? null : result;
+        }
         if (owner?.IsVisible == true) window.Owner = owner;
         password.PasswordChanged += (_, _) => connect.IsEnabled = !string.IsNullOrWhiteSpace(password.Password)
             && password.Password.All(c => c is >= ' ' and <= '~');
