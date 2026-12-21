@@ -96,6 +96,12 @@ public partial class FleetLinkWindow : Window
     public string FleetDiscoveryStatus => FleetStatus.Text;
     public bool CanCheckLiveFleets => CanToggleSharing && plugin is IFleetDiscoveryPlugin;
 
+    public void EnableTelemetryPassphraseRetry(Action retry)
+    {
+        RetryTelemetryPassphrase.Visibility = Visibility.Visible;
+        RetryTelemetryPassphrase.Click += (_, _) => retry();
+    }
+
     private DiscoverableFleet? PreferredSharingFleet =>
         AvailableFleets.FirstOrDefault(fleet => fleet.Id == preferredFleetId && fleet.CanShareFleet)
         ?? AvailableFleets.FirstOrDefault(fleet => fleet.CanShareFleet);

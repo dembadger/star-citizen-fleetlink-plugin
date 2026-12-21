@@ -6,6 +6,12 @@ public sealed class TelemetryPassphraseSession(Func<bool, CancellationToken, Tas
 {
     private readonly SemaphoreSlim _gate = new(1);
     private string? _passphrase = load?.Invoke();
+    private TaskCompletionSource _retry = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal Task RetryRequested => Volatile.Read(ref _retry).Task;
+
+    public void RetryPrompt() =>
+        Interlocked.Exchange(ref _retry, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
 
     internal async Task MarkAcceptedAsync(string passphrase, CancellationToken token)
     {
