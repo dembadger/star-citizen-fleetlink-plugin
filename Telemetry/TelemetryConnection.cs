@@ -59,6 +59,7 @@ public sealed class TelemetryConnection : IDisposable
         var delay = MinimumRetry;
         string? passphrase = null;
         bool dismissed = false;
+        Task? retryPrompt = null;
         try
         {
             while (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
@@ -95,6 +96,7 @@ public sealed class TelemetryConnection : IDisposable
                 {
                     if (!dismissed)
                     {
+                        retryPrompt = _passphrases.RetryRequested;
                         StatusChanged?.Invoke(passphrase is null ? "Game telemetry passphrase required" : "Game telemetry passphrase rejected");
                         var next = await _passphrases.RequestAsync(passphrase, token).ConfigureAwait(false);
                         if (token.IsCancellationRequested) break;
@@ -102,7 +104,7 @@ public sealed class TelemetryConnection : IDisposable
                         dismissed = next is null;
                         if (!dismissed) continue;
                     }
-                    StatusChanged?.Invoke("Telemetry is waiting for a game passphrase · reconnect to try again");
+                    StatusChanged?.Invoke("Game passphrase required · retry from FleetLink settings");
                 }
                 else
                 {
@@ -112,7 +114,18 @@ public sealed class TelemetryConnection : IDisposable
                         ? "Telemetry stream ended · retrying"
                         : $"Telemetry unavailable · retrying ({error})");
                 }
-                try { await Task.Delay(delay, token).ConfigureAwait(false); }
+                try
+                {
+                    if (dismissed && retryPrompt is not null)
+                    {
+                        await retryPrompt.WaitAsync(delay, token).ConfigureAwait(false);
+                        dismissed = false;
+                        delay = MinimumRetry;
+                        continue;
+                    }
+                    await Task.Delay(delay, token).ConfigureAwait(false);
+                }
+                catch (TimeoutException) { }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
                 delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, MaximumRetry.TotalSeconds));
             }

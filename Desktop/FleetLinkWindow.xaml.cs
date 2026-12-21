@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
@@ -31,6 +32,8 @@ public partial class FleetLinkWindow : Window
     private readonly string fleetAlertsPath;
     private readonly string walletPath;
     private readonly string gameLogPathSetting;
+    private readonly string savedAddressPath;
+    private readonly PairingProfile pairingProfile;
     private readonly string? defaultGameLogFolder;
     private CancellationTokenSource? discoveryCancellation;
     private Task? discoveryTask;
@@ -93,6 +96,12 @@ public partial class FleetLinkWindow : Window
     public string FleetDiscoveryStatus => FleetStatus.Text;
     public bool CanCheckLiveFleets => CanToggleSharing && plugin is IFleetDiscoveryPlugin;
 
+    public void EnableTelemetryPassphraseRetry(Action retry)
+    {
+        RetryTelemetryPassphrase.Visibility = Visibility.Visible;
+        RetryTelemetryPassphrase.Click += (_, _) => retry();
+    }
+
     private DiscoverableFleet? PreferredSharingFleet =>
         AvailableFleets.FirstOrDefault(fleet => fleet.Id == preferredFleetId && fleet.CanShareFleet)
         ?? AvailableFleets.FirstOrDefault(fleet => fleet.CanShareFleet);
@@ -134,6 +143,8 @@ public partial class FleetLinkWindow : Window
         disabledPath = Path.Combine(settingsDirectory, "disabled");
         fleetAlertsPath = Path.Combine(settingsDirectory, "fleet-alerts");
         sharingIntentPath = Path.Combine(settingsDirectory, "sharing-intent.json");
+        savedAddressPath = Path.Combine(settingsDirectory, "server-address");
+        pairingProfile = PairingProfile.Read(settingsDirectory);
         FleetAlerts.IsChecked = File.Exists(fleetAlertsPath);
         runtime = new PluginRuntime(Path.Combine(settingsDirectory, "plugin"), Path.Combine(AppContext.BaseDirectory, "FleetLink"), new Version(0, 5, 3));
         plugin = runtime.Open(Path.Combine(settingsDirectory, "pair.dat"));
@@ -150,7 +161,7 @@ public partial class FleetLinkWindow : Window
         Enabled.IsChecked = !File.Exists(disabledPath);
         try { pairing = plugin.LoadPairing(); }
         catch (Exception error) { Status.Text = error.Message; }
-        if (pairing is not null) Address.Text = pairing.Service.Address;
+        Address.Text = pairing?.Service.Address ?? ReadSavedAddress() ?? pairingProfile.Server?.AbsoluteUri ?? "";
         Display();
         UpdateStatus.Text = runtime.UsingBundledFallback
             ? $"Using bundled FleetLink {runtime.ActiveVersion} after the installed update failed to load."
@@ -171,6 +182,19 @@ public partial class FleetLinkWindow : Window
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         }
         StartFleetWatch();
+    }
+
+    private string? ReadSavedAddress()
+    {
+        try { return File.ReadAllText(savedAddressPath); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private void OpenPairingWebsite(object sender, RoutedEventArgs e)
+    {
+        if (pairingProfile.Website is not { } url) return;
+        try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
+        catch (Win32Exception) { Status.Text = "Could not open the website in your default browser."; }
     }
 
     private void SaveSharingIntent()
@@ -261,9 +285,14 @@ public partial class FleetLinkWindow : Window
         Identity.Text = current is null ? "" : $"{current.Name} · {current.ApiHost}";
         Address.IsReadOnly = pairing is not null;
         Find.Visibility = pairing is null ? Visibility.Visible : Visibility.Collapsed;
-        PairControls.Visibility = pairing is null && service is not null ? Visibility.Visible : Visibility.Collapsed;
+        PairControls.Visibility = pairing is null ? Visibility.Visible : Visibility.Collapsed;
+        PairingWebsite.Visibility = pairingProfile.Website is not null &&
+            (pairingProfile.Server is null || (Uri.TryCreate(Address.Text, UriKind.Absolute, out var server) &&
+              Uri.Compare(server, pairingProfile.Server, UriComponents.SchemeAndServer, UriFormat.SafeUnescaped,
+                  StringComparison.OrdinalIgnoreCase) == 0))
+            ? Visibility.Visible : Visibility.Collapsed;
         PairedControls.Visibility = pairing is not null ? Visibility.Visible : Visibility.Collapsed;
-        Instructions.Text = current?.PairingInstructions ?? "";
+        RefreshPairButton();
         if (Enabled.IsChecked != true) SetSharingStatus("The FleetLink plugin is disabled.");
         else if (pairing is null) SetSharingStatus("Pair this device to share telemetry.");
         else if (!IsSharingRequested) SetSharingStatus($"Paired as {pairing.UserName} · sharing paused");
@@ -304,12 +333,39 @@ public partial class FleetLinkWindow : Window
         service = null;
         Display();
         service = await plugin.DiscoverAsync(Address.Text);
+        RememberServer();
         Display();
     });
+
+    private void RememberServer()
+    {
+        if (service is null) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(savedAddressPath)!);
+            File.WriteAllText(savedAddressPath, service.Address);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void PairingCodeChanged(object sender, RoutedEventArgs e) => RefreshPairButton();
+
+    private void RefreshPairButton()
+    {
+        if (PairDevice is not null)
+            PairDevice.IsEnabled = pairing is null && !string.IsNullOrWhiteSpace(Address.Text)
+                && !string.IsNullOrWhiteSpace(Code.Password);
+    }
 
     private async void Pair(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         Status.Text = "";
+        if (service is null)
+        {
+            service = await plugin.DiscoverAsync(Address.Text);
+            RememberServer();
+            Display();
+        }
         var code = Code.Password;
         Code.Clear();
         pairing = await plugin.PairAsync(code, label);
